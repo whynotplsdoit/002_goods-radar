@@ -48,10 +48,40 @@ export function pickErrorAlerts(errors, state, now = Date.now()) {
 
 // watch.mjs 가 매번 끝날 때 호출
 // problems: { loginRequired: bool, errors: [문구] }  (매장 추가 완료는 알리지 않음)
-export async function notifyAdmin({ loginRequired = false, searchLoginRequired = false, errors = [] } = {}, log = console.log) {
+// 피드에 안 나온 매장: 이 횟수만큼 연속으로 빠지면 "팔로우 안 된 것 같음" 알림 (피드에 한 번이라도 나오면 0으로)
+const FEED_MISS_ALERT = 2
+
+export async function notifyAdmin(
+  { loginRequired = false, searchLoginRequired = false, errors = [], discovered = [], feedSeen = [], feedMissed = [] } = {},
+  log = console.log,
+) {
   if (!alertConfigured()) return
   const state = await loadState()
   try {
+    // 팔로우했지만 사이트에 없던 계정 → 자동 추가 시작
+    if (discovered.length) {
+      await sendAlert(`👀 팔로우 중인데 사이트에 없던 계정 ${discovered.length}곳을 자동 추가합니다.\n${discovered.map((u) => '@' + u).join(', ')}`, ADMIN_URL + '?tab=requests')
+    }
+    // 팔로우 안 된 것 같은 매장 (매장마다 한 번만 알리고, 피드에 다시 나오면 초기화)
+    const miss = { ...(state.feedMiss ?? {}) }
+    for (const u of feedSeen) delete miss[u]
+    const newly = []
+    for (const u of feedMissed) {
+      const n = (miss[u]?.n ?? 0) + 1
+      miss[u] = { n, alerted: miss[u]?.alerted ?? false }
+      if (n >= FEED_MISS_ALERT && !miss[u].alerted) {
+        newly.push(u)
+        miss[u].alerted = true
+      }
+    }
+    state.feedMiss = miss
+    if (newly.length) {
+      await sendAlert(
+        `🔕 팔로우가 안 된 것 같은 매장 ${newly.length}곳 (글을 올렸는데 팔로잉 피드에 안 나옴)\n${newly.map((u) => '@' + u).join(', ')}\n메인 계정으로 팔로우돼 있는지 확인해 주세요.`,
+        ADMIN_URL + '?tab=shops',
+      )
+    }
+
     if (loginRequired) {
       await once(state, 'ig-login', 1,'🚨 인스타 로그인이 풀려서 수집이 멈췄습니다.\nPC에서 npm run login 으로 부계정 로그인을 다시 해주세요.', ADMIN_URL + '?tab=status')
     }

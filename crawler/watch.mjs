@@ -15,7 +15,7 @@ import { loadConfig, savePosts, saveProfile, markCrawled } from './store.mjs'
 import { syncNaver } from './naver-sync.mjs'
 import { notifyAdmin } from './notify.mjs'
 import { addShop } from './add-shop.mjs'
-import { reviewRequest, autoAddedToday, AUTO_ADD_PER_DAY } from './review-request.mjs'
+import { reviewRequest, autoAddedToday, AUTO_ADD_PER_DAY, FOLLOWED_NOTE } from './review-request.mjs'
 import { openNaverBrowser } from './naver.mjs'
 import { log } from './log.mjs'
 import { NETWORK_ERR, retryNetwork, shortError } from './retry.mjs'
@@ -64,7 +64,7 @@ const known = new Set([...recent.map((r) => r.code), ...(await loadDeletedCodes(
 
 const context = await openBrowser()
 let failed = 0
-const alerts = { loginRequired: false, errors: [], added: [] } // 카톡 알림용
+const alerts = { loginRequired: false, errors: [], added: [], discovered: [], feedSeen: [], feedMissed: [] } // 알림용
 try {
   // 0) 새 매장 신청 자동 검토 (한 번에 1건, 표에 자동 검토 칸이 없으면 건너뜀)
   const { data: toReview } = await db
@@ -170,6 +170,7 @@ try {
     `피드 확인: 글 ${feed.length}개 중 새 글 ${fresh.length}개` +
       (targets.length ? ` (${targets.map((u) => byUsername.get(u).displayName).join(', ')})` : ''),
   )
+  await checkFollows(feed).catch((e) => log(`✗ 팔로우 확인 실패: ${shortError(e)}`, { level: 'error' }))
 
   // 4) 오래 확인하지 않은 매장 1곳 추가
   const stale = active
@@ -203,6 +204,46 @@ try {
   else alerts.errors.push(shortError(err))
 } finally {
   await context.close()
+}
+
+// 팔로우 확인 (피드만 보고 판단, 메인 계정으로 따로 탐색하지 않음)
+// 1) 피드에 사이트에 없는 계정 글 → 관리자가 직접 팔로우한 매장 → 매장 신청(FOLLOWED_NOTE)으로 넣어 자동 추가
+// 2) 사이트 매장 글이 피드가 덮은 시간 안에 올라왔는데 피드에 없음 → 팔로우 안 된 것 같음 (notify.mjs 가 2번 연속이면 알림)
+async function checkFollows(feed) {
+  const owners = [...new Set(feed.map((p) => p.owner).filter(Boolean))]
+  const registered = new Set(config.accounts.map((a) => a.username)) // 숨긴 매장 포함
+  const unknown = owners.filter((u) => !registered.has(u) && /^[a-z0-9._]{1,30}$/.test(u))
+  if (unknown.length) {
+    const { data: reqs } = await db.from('shop_requests').select('id, username, status, note').in('username', unknown)
+    for (const u of unknown) {
+      const open = (reqs ?? []).filter((r) => r.username === u && r.status !== 'rejected')
+      if (open.some((r) => r.note === FOLLOWED_NOTE)) continue // 이미 넣어 둠
+      if (open.length) {
+        // 네이버로 찾아 둔 신청이 이미 있으면 "팔로우한 계정"으로 바꾸고 다시 검토
+        await db.from('shop_requests').update({ note: FOLLOWED_NOTE, status: 'pending', auto_checked_at: null }).in('id', open.map((r) => r.id))
+      } else {
+        const ins = await db.from('shop_requests').insert({ username: u, note: FOLLOWED_NOTE })
+        if (ins.error) throw new Error(ins.error.message)
+      }
+      await log(`👀 팔로우 중인데 사이트에 없던 계정 @${u} → 매장 신청에 넣음 (자동 추가)`, { account: u })
+      alerts.discovered.push(u)
+    }
+  }
+
+  // 2) 피드가 덮은 시간 (가장 오래된 글 ~ 가장 새 글)
+  const times = feed.map((p) => p.postedAt).sort()
+  if (times.length < 3) return
+  const { data: inWindow } = await db
+    .from('posts')
+    .select('code, account_username, pinned')
+    .gte('posted_at', times[0])
+    .lte('posted_at', times.at(-1))
+  const inFeed = new Set(feed.map((p) => p.code))
+  alerts.feedSeen = owners.filter((u) => registered.has(u))
+  alerts.feedMissed = [...new Set((inWindow ?? []).filter((p) => !p.pinned && !inFeed.has(p.code) && byUsername.has(p.account_username)).map((p) => p.account_username))].filter(
+    (u) => !alerts.feedSeen.includes(u),
+  )
+  if (alerts.feedMissed.length) await log(`⚠ 피드에 안 나온 매장 글 (팔로우 확인 필요?): ${alerts.feedMissed.map((u) => '@' + u).join(', ')}`, { level: 'warn' })
 }
 
 // 지점 정보를 네이버 지도에서 갱신 (일주일 지난 지점만, 한 번에 3곳까지)
