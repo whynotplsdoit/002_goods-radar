@@ -1,6 +1,4 @@
-# 002 [굿즈레이더](https://goods-radar-xi.vercel.app)
-
-<img src="assets/logo.png" alt="굿즈레이더 로고" width="120" />
+# <img src="assets/logo.png" alt="굿즈레이더 로고" width="48" align="center" /> 002 [굿즈레이더](https://goods-radar-xi.vercel.app)
 
 흩어져 있는 오타쿠 굿즈 상점들의 **입고 소식과 공지**를 한 화면에 모아 보여주는 서비스입니다.
 
