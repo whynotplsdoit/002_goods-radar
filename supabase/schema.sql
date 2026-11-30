@@ -31,7 +31,7 @@ create table if not exists public.posts (
   media_type        text,                           -- 사진 / 동영상 / 여러 장
   pinned            boolean not null default false,
   caption           text,
-  category          text not null default '기타',    -- 입고 / 콜라보·팝업 / 이벤트·안내 / 기타
+  category          text not null default '기타',    -- 입고 / 행사 / 안내 / 기타
   goods_type        text[] not null default '{}',   -- 쿠지, 가챠, 피규어, 굿즈
   works             text[] not null default '{}',   -- 작품 이름
   branches          text[] not null default '{}',   -- 지점 이름

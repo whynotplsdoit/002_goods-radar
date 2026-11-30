@@ -40,9 +40,12 @@ const COLLAB_WORDS = ['콜라보', '팝업스토어', 'pop-up', 'popup', '팝업
 const KUJI_WORDS = ['쿠지', '이치방쿠지', '제일복권', '아타리복권', '一番くじ']
 const GACHA_WORDS = ['가챠', '캡슐']
 const FIGURE_WORDS = ['피규어', '룩업', '메가캣', 'lookup']
-// 제목에 있으면 이벤트·안내로 볼 단어 ("안내"는 "입고안내", "POP-UP 안내"에도 쓰여서 제외)
-const TITLE_EVENT_WORDS = ['이벤트', '할인', '휴무', '공지', '사과', '정식 오픈', '영업시간']
-const BODY_EVENT_WORDS = ['이벤트', '할인', '휴무', '영업시간', '공지', '안내', '사과', '교환', '예약']
+// 분류: 입고 / 행사(콜라보·팝업·이벤트·할인) / 안내(휴무·공지·영업시간 등 매장 소식) / 기타
+// 제목에 있으면 행사·안내로 볼 단어 ("안내"는 "입고안내", "POP-UP 안내"에도 쓰여서 제목에선 제외)
+const TITLE_EVENT_WORDS = ['이벤트', 'event', '할인', '증정', '추첨', '블랙프라이', '정식 오픈']
+const TITLE_NOTICE_WORDS = ['휴무', '공지', '사과', '영업시간']
+const BODY_EVENT_WORDS = ['이벤트', 'event', '할인', '증정', '추첨']
+const BODY_NOTICE_WORDS = ['휴무', '영업시간', '공지', '안내', '사과', '교환']
 const STORE_INTRO_WORDS = ['📍', '위치', '주소', '포토존']
 
 const hasAny = (text, words) => {
@@ -70,23 +73,25 @@ function classifyCategory(post, account, body) {
   const title = titleOf(post.caption ?? '')
   const isCollabAccount = account.accountType === '콜라보카페'
 
-  // 고정 글인데 제목에 "입고"가 없으면 매장 공지 (예: "시로가챠입니다", 매장 소개)
+  // 고정 글인데 제목에 "입고"가 없으면 매장 소식 (예: "시로가챠입니다", 매장 소개 → 안내, 콜라보·이벤트 고정 → 행사)
   if (post.pinned && !title.includes('입고')) {
-    return hasAny(title, COLLAB_WORDS) ? '콜라보·팝업' : '이벤트·안내'
+    return hasAny(title, [...COLLAB_WORDS, ...TITLE_EVENT_WORDS]) || hasAny(text, BODY_EVENT_WORDS) ? '행사' : '안내'
   }
   // 제목을 먼저 봅니다
   if (title.includes('입고')) return '입고'
-  if (hasAny(title, COLLAB_WORDS)) return '콜라보·팝업'
+  if (hasAny(title, COLLAB_WORDS)) return '행사'
   if (!isCollabAccount && hasAny(title, [...KUJI_WORDS, ...GACHA_WORDS])) return '입고'
-  if (hasAny(title, TITLE_EVENT_WORDS)) return '이벤트·안내'
-  if (isCollabAccount) return '콜라보·팝업'
+  if (hasAny(title, TITLE_EVENT_WORDS)) return '행사'
+  if (hasAny(title, TITLE_NOTICE_WORDS)) return '안내'
+  if (isCollabAccount) return '행사'
   // 해시태그에 쿠지·가챠가 있으면 입고 (예: "⭐나루토 질풍전⭐ … #제일복권")
   if (hasAny(meaningfulTags(post.caption ?? '', account).join(' '), [...KUJI_WORDS, ...GACHA_WORDS])) return '입고'
   // 제목으로 판단이 안 되면 본문 전체
-  if (text.includes('정식 오픈')) return '이벤트·안내'
+  if (text.includes('정식 오픈')) return '행사'
   if (text.includes('입고')) return '입고'
-  if (hasAny(text, COLLAB_WORDS)) return '콜라보·팝업'
-  if (post.pinned || hasAny(text, BODY_EVENT_WORDS)) return '이벤트·안내'
+  if (hasAny(text, COLLAB_WORDS)) return '행사'
+  if (hasAny(text, BODY_EVENT_WORDS)) return '행사'
+  if (post.pinned || hasAny(text, BODY_NOTICE_WORDS)) return '안내'
   // 상품 목록만 있는 글 (토이아일랜드: "⭐️ 룩업 귀멸의칼날 이노스케 ⭐️ ...")
   if (hasAny(text, [...KUJI_WORDS, ...GACHA_WORDS, ...FIGURE_WORDS])) return '입고'
   return '기타'
@@ -101,7 +106,8 @@ function detectTypes(text) {
   return types
 }
 
-function classifyGoodsType(body, caption, account) {
+// fallback: 종류를 못 찾았을 때 (입고 글은 '굿즈', 행사 글은 비워 둠 — 할인·휴무 행사에 굿즈를 붙이지 않게)
+function classifyGoodsType(body, caption, account, fallback = ['굿즈']) {
   // 1) 제목에 종류가 적혀 있으면 그대로 따름 ("⭐은혼 굿즈 입고!⭐", "🫧캡슐 가챠 입고🫧")
   const title = titleOf(caption)
   const fromTitle = detectTypes(title)
@@ -109,7 +115,22 @@ function classifyGoodsType(body, caption, account) {
   if (fromTitle.length) return [...new Set(fromTitle)]
   // 2) 없으면 본문 + 의미 있는 해시태그
   const types = detectTypes(withoutHashtags(body) + ' ' + meaningfulTags(caption, account).join(' '))
-  return types.length ? types : ['굿즈']
+  return types.length ? types : fallback
+}
+
+// 예전 분류 '이벤트·안내' 글을 행사/안내로 나눌 때 (DB 정리용, scripts 쪽에서 사용)
+export function eventOrNotice(caption, pinned) {
+  const title = titleOf(caption ?? '')
+  const text = withoutHashtags(caption ?? '')
+  if (hasAny(title, [...COLLAB_WORDS, ...TITLE_EVENT_WORDS])) return '행사'
+  if (hasAny(title, TITLE_NOTICE_WORDS)) return '안내'
+  if (text.includes('정식 오픈') || hasAny(text, [...COLLAB_WORDS, ...BODY_EVENT_WORDS])) return '행사'
+  return '안내'
+}
+
+// 행사 글의 상품 종류 (DB 정리용): 찾은 것만, 없으면 빈 칸
+export function eventGoodsType(caption, account) {
+  return classifyGoodsType(caption ?? '', caption ?? '', account, [])
 }
 
 // ---------- 3단계: 작품 ----------
@@ -222,7 +243,12 @@ export function classifyPosts(account, posts, works) {
     return {
       ...post,
       category,
-      goodsType: category === '입고' ? classifyGoodsType(body, post.caption ?? '', account) : [],
+      goodsType:
+        category === '입고'
+          ? classifyGoodsType(body, post.caption ?? '', account)
+          : category === '행사'
+            ? classifyGoodsType(body, post.caption ?? '', account, [])
+            : [],
       works: foundWorks,
       branches: findBranches(post.caption ?? '', account),
       startsAt,
