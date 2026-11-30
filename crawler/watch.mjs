@@ -20,6 +20,20 @@ import { openNaverBrowser } from './naver.mjs'
 import { log } from './log.mjs'
 import { NETWORK_ERR, retryNetwork, shortError } from './retry.mjs'
 import { cleanupRecords, deleteExpiredPosts, loadDeletedCodes, summarize } from './cleanup.mjs'
+import fs from 'node:fs'
+import path from 'node:path'
+import { PROFILE_DIR } from './profile.mjs'
+
+// 지난번 피드 확인 시각: 이번엔 그 시각(10분 여유)까지 피드를 내려 실행 사이 글을 빠짐없이 봄
+const FEED_STATE = path.join(path.dirname(PROFILE_DIR), 'feed-state.json')
+const FEED_MARGIN_MS = 10 * 60_000
+const readFeedState = () => {
+  try {
+    return JSON.parse(fs.readFileSync(FEED_STATE, 'utf8'))
+  } catch {
+    return {}
+  }
+}
 
 const ACTIVE_HOURS = [9, 24] // 한국 시각
 const SAFETY_HOURS = 24 // 이 시간 넘게 직접 확인하지 않은 매장은 피드와 별개로 확인
@@ -162,7 +176,17 @@ try {
   }
 
   // 2) 팔로잉 피드
-  const feed = await retryNetwork('피드 확인', () => fetchFollowingFeed(context, known))
+  const feedStartedAt = Date.now()
+  const lastFeedAt = readFeedState().lastAt ?? null
+  const feed = await retryNetwork('피드 확인', () => fetchFollowingFeed(context, known, { stopBefore: lastFeedAt ? lastFeedAt - FEED_MARGIN_MS : null }))
+  if (!feed.complete && lastFeedAt) {
+    const oldest = feed.map((p) => p.postedAt).sort()[0]
+    const fmt = (t) => new Date(t).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })
+    const msg = `피드를 끝까지 내려도 지난번 확인 시각까지 못 닿음 → ${fmt(lastFeedAt)} ~ ${oldest ? fmt(oldest) : '?'} 사이 글이 빠졌을 수 있음`
+    await log(`⚠ ${msg}`, { level: 'warn' })
+    alerts.errors.push(msg)
+  }
+  fs.writeFileSync(FEED_STATE, JSON.stringify({ lastAt: feedStartedAt }), 'utf8') // 못 닿았어도 다음번은 여기서부터 (빠진 구간은 위 알림으로)
   // 본문 없는 글(사진·릴스만)도 새 글로 침 → 기타로 게시
   const fresh = feed.filter((p) => byUsername.has(p.owner) && !known.has(p.code))
   const targets = [...new Set(fresh.map((p) => p.owner))]

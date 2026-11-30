@@ -85,9 +85,10 @@ export async function followAccount(context, username) {
 }
 
 // 팔로잉 피드(팔로우한 계정의 글만 시간순)에서 최근 글을 가져옵니다.
-// 이미 아는 글(knownCodes)이 나올 때까지만 스크롤해서 요청을 최소화합니다.
-// 스크롤 한 번에 글 6개 정도. 평소엔 1~2번에서 멈추고, 글이 몰렸을 때(밤사이·한꺼번에 올림)만 15번(90개 정도)까지
-export async function fetchFollowingFeed(context, knownCodes, { maxScrolls = 15 } = {}) {
+// 지난번 피드 확인 시각(stopBefore)보다 오래된 글이 나올 때까지 스크롤 → 실행 사이(밤사이 포함)에 올라온 글을 빠짐없이 봄
+// stopBefore 가 없으면(처음) 이미 아는 글(knownCodes)이 2개 보일 때까지.
+// 스크롤 한 번에 글 6개 정도. 평소엔 1~2번에서 멈춤. maxScrolls(360개 정도)까지 가도 못 닿으면 반환 배열의 complete=false
+export async function fetchFollowingFeed(context, knownCodes, { maxScrolls = 60, stopBefore = null } = {}) {
   const page = await context.newPage()
   const found = new Map()
   page.on('response', async (res) => {
@@ -115,14 +116,23 @@ export async function fetchFollowingFeed(context, knownCodes, { maxScrolls = 15 
         // 무시
       }
     }
-    // 이미 아는 글이 2개 이상 보이면 그 아래는 다 아는 글이므로 멈춤
-    for (let i = 0; i < maxScrolls; i++) {
-      const knownSeen = [...found.keys()].filter((c) => knownCodes.has(c)).length
-      if (knownSeen >= 2) break
+    const reached = () => {
+      if (found.size === 0) return false
+      // 지난번 확인 시각보다 오래된 글이 2개 이상 (글 안에 섞인 다른 데이터 하나로 일찍 멈추지 않게)
+      if (stopBefore) return [...found.values()].filter((n) => n.taken_at * 1000 <= stopBefore).length >= 2
+      return [...found.keys()].filter((c) => knownCodes.has(c)).length >= 2
+    }
+    let complete = reached()
+    for (let i = 0; i < maxScrolls && !complete; i++) {
       await page.mouse.wheel(0, 3000)
       await page.waitForTimeout(2000 + Math.random() * 1500)
+      complete = reached()
     }
-    return [...found.values()].map(toPost).sort((a, b) => b.postedAt.localeCompare(a.postedAt))
+    // 피드가 비어 있으면(새 글 자체가 없음) 다 본 것으로 침
+    if (found.size === 0) complete = true
+    const posts = [...found.values()].map(toPost).sort((a, b) => b.postedAt.localeCompare(a.postedAt))
+    posts.complete = complete
+    return posts
   } finally {
     await page.close()
   }
