@@ -28,9 +28,9 @@ const TABS = [
   { id: 'map', label: '매장', Icon: MapPinIcon }, // 글 목록 대신 매장 [목록 | 지도] (예전 저장값과 맞추려고 id 는 map 유지)
 ]
 const GOODS_TYPES = ['쿠지', '가챠', '피규어', '굿즈']
-// 글 분류(DB category) → 메뉴. 행사 = 콜라보·팝업 + 이벤트·안내
-// TODO(배포 때): 크롤러가 '이벤트·안내'를 '행사'와 '안내'로 나누면 '안내'는 메뉴 없이 전체에서만 보이게
-const TAB_OF_CATEGORY = { 입고: '입고', '콜라보·팝업': '행사', '이벤트·안내': '행사' }
+// 글 분류(DB category) → 메뉴. 입고·행사는 같은 이름의 메뉴, 안내·기타는 메뉴 없이 전체에서만
+// 예전 분류 이름(콜라보·팝업, 이벤트·안내)은 행사로 (남아 있는 글·저장값 대비)
+const TAB_OF_CATEGORY = { 입고: '입고', 행사: '행사', '콜라보·팝업': '행사', '이벤트·안내': '행사' }
 const tabOf = (category) => TAB_OF_CATEGORY[category] ?? category
 const STORAGE_KEY = 'goods-feed:filters:v2'
 const SEEN_KEY = 'goods-radar:tab-seen' // 분류별로 마지막에 본 오늘 글의 수집 시각 (메뉴 핑크 점)

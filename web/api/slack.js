@@ -103,7 +103,7 @@ const HELP = [
   '• `@goods-radar 도움말`: 이 안내',
 ].join('\n')
 
-const CATEGORIES = ['입고', '콜라보·팝업', '이벤트·안내', '기타']
+const CATEGORIES = ['입고', '행사', '안내', '기타']
 const STALE_HOURS = 26 // 정기 확인이 24시간마다라 이보다 오래되면 문제 (관리자 화면과 같음)
 const DAY = 86400000
 const ago = (iso) => {

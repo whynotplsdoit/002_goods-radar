@@ -140,7 +140,7 @@ function PostEditor({ post, onSaved, onDeleted }) {
   const saveManual = () =>
     save({
       category,
-      goods_type: category === '입고' ? types : [],
+      goods_type: category === '입고' || category === '행사' ? types : [], // 상품 종류는 입고·행사 글만
       works: toList(works),
       starts_at: fromKstDate(start),
       ends_at: fromKstDate(end),
@@ -171,7 +171,7 @@ function PostEditor({ post, onSaved, onDeleted }) {
           <input className="a-input" type="date" value={end} onChange={(e) => setEnd(e.target.value)} />
         </label>
       </div>
-      {category === '입고' && (
+      {(category === '입고' || category === '행사') && (
         <div className="a-field">
           <span>상품 종류</span>
           <div className="a-checks">

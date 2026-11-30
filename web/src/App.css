@@ -1533,11 +1533,13 @@
 .tag.cat-입고 {
   background: var(--cat-입고);
 }
+.tag.cat-행사,
 .tag.cat-콜라보팝업 {
-  background: var(--cat-콜라보팝업);
+  background: var(--cat-행사);
 }
+.tag.cat-안내,
 .tag.cat-이벤트안내 {
-  background: var(--cat-이벤트안내);
+  background: var(--cat-안내);
 }
 
 .card-title {

@@ -49,7 +49,7 @@ export const BoxIcon = () => (
   </svg>
 )
 
-// 콜라보·팝업: 가게
+// 가게
 export const StoreIcon = () => (
   <svg {...base}>
     <path d="M4 9.5V20h16V9.5" />
@@ -66,7 +66,7 @@ export const MapPinIcon = () => (
   </svg>
 )
 
-// 이벤트·안내: 확성기
+// 행사: 확성기
 export const MegaphoneIcon = () => (
   <svg {...base}>
     <path d="M4 10v4a1 1 0 0 0 1 1h2l8 4.5V4.5L7 9H5a1 1 0 0 0-1 1z" />
