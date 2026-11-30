@@ -86,7 +86,8 @@ export async function followAccount(context, username) {
 
 // 팔로잉 피드(팔로우한 계정의 글만 시간순)에서 최근 글을 가져옵니다.
 // 이미 아는 글(knownCodes)이 나올 때까지만 스크롤해서 요청을 최소화합니다.
-export async function fetchFollowingFeed(context, knownCodes, { maxScrolls = 6 } = {}) {
+// 스크롤 한 번에 글 6개 정도. 평소엔 1~2번에서 멈추고, 글이 몰렸을 때(밤사이·한꺼번에 올림)만 15번(90개 정도)까지
+export async function fetchFollowingFeed(context, knownCodes, { maxScrolls = 15 } = {}) {
   const page = await context.newPage()
   const found = new Map()
   page.on('response', async (res) => {
