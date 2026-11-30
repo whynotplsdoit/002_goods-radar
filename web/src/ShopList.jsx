@@ -21,11 +21,6 @@ const PAGE = 30 // 한 묶음에 처음 보여줄 매장 수
 const STATUS_RANK = { open: 0, before: 1, closed: 2, off: 3, unknown: 4, online: 5 }
 
 const fmtKm = (km) => (km < 1 ? `${Math.round(km * 1000)}m` : `${km < 10 ? km.toFixed(1) : Math.round(km)}km`)
-const fmtAgo = (ms) => {
-  const d = Math.floor(ms / DAY)
-  return d <= 0 ? '오늘' : d === 1 ? '어제' : d < 30 ? `${d}일 전` : `${Math.floor(d / 30)}달 전`
-}
-
 export default function ShopList({ accounts, branches, posts, regions, shopKinds, goodsTypes, goodsOfShop, favOnly, onClearFilters, query, now, isFav, favCount, onToggleFav, onShopOpen }) {
   const [sort, setSort] = useState('recent')
   const [opened, setOpened] = useState(null) // 펼친 시·도 (null = 아직 안 건드림 → 기본값)
@@ -227,11 +222,10 @@ function ShopCard({ r, now, fav, onToggleFav, onShopOpen }) {
               .filter(Boolean)
               .join(' · ')}
           </span>
-          <span className="shop-card-meta wrap">
+          <span className="shop-card-meta">
             <span className={`open-status ${r.status.kind}`}>{r.status.kind === 'unknown' ? '영업시간 정보 없음' : r.status.text}</span>
-            <span className="dot">·</span>
-            {r.count ? `최근 글 ${fmtAgo(now - r.latest)} · 소식 ${r.count}개` : '아직 모은 소식 없음'}
           </span>
+          <span className="shop-card-meta">소식 {r.count}개</span>
         </span>
       </button>
     </li>

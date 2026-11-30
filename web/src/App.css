@@ -1214,6 +1214,35 @@
   color: var(--accent);
   font-weight: 700;
 }
+/* 필터 묶음 제목: 왼쪽 이름, 오른쪽 "N개 · 필터 해제" */
+.filter-legend {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 22px;
+}
+.filter-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  border: 0;
+  background: none;
+  color: var(--accent);
+}
+.ico-filter-reset {
+  width: 16px;
+  height: 16px;
+}
+.filter-clear:hover:not(:disabled) {
+  opacity: 0.75;
+}
+.filter-clear:disabled {
+  color: var(--muted);
+  opacity: 0.6;
+  cursor: default;
+}
 .shop-list {
   display: flex;
   flex-direction: column;
@@ -2205,6 +2234,7 @@
   z-index: 1;
 }
 .shop-card-wrap .shop-card {
+  height: 100%; /* 한 줄에 있는 카드 높이를 같게 */
   padding-right: 44px;
 }
 .fav-btn.in-title {

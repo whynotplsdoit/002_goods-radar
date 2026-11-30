@@ -50,9 +50,37 @@ function loadSaved() {
   }
 }
 
-// 필터 묶음 제목
-function FilterLegend({ label }) {
-  return <legend className="filter-legend">{label}</legend>
+// 필터 해제 아이콘: 깔때기 + 사선
+function FilterResetIcon() {
+  return (
+    <svg className="ico-filter-reset" viewBox="0 0 24 24" aria-hidden="true">
+      <mask id="filter-off-cut">
+        <rect width="24" height="24" fill="#fff" />
+        <path d="M3 3l18 18" stroke="#000" strokeWidth="4" strokeLinecap="round" />
+      </mask>
+      <path d="M2 4h20l-7.5 8.5V21l-5-3v-5.5z" fill="currentColor" mask="url(#filter-off-cut)" />
+      <path d="M3 3l18 18" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+// 필터 묶음 제목: 왼쪽 이름, 오른쪽 필터 해제 아이콘 (항상 보임. 고른 게 없으면 회색·안 눌림, 고르면 핑크)
+function FilterLegend({ label, count, onClear }) {
+  return (
+    <legend className="filter-legend">
+      <span>{label}</span>
+      <button
+        type="button"
+        className="filter-clear"
+        onClick={onClear}
+        disabled={count === 0}
+        title="필터 해제"
+        aria-label={`${label} 필터 해제`}
+      >
+        <FilterResetIcon />
+      </button>
+    </legend>
+  )
 }
 
 export default function App() {
@@ -209,7 +237,8 @@ function Feed() {
       if (favOnly && !favorites.includes(p.account_username)) return false
       if (regions.length && !postRegions(p).some((r) => regions.includes(r))) return false
       if (!shopKindOk(p.account_username)) return false
-      if (hidePast && p.starts_at && scheduleOf(p, now).group === 'past') return false
+      // 끝난 행사 숨기기: 마감일이 적힌 글만, 마감일이 지났을 때 숨김 (마감일 없으면 숨기지 않음)
+      if (hidePast && p.ends_at && scheduleOf(p, now).group === 'past') return false
       if (q) {
         const hay = [p.caption, ...p.works, shopOf.get(p.account_username)?.display_name]
           .join(' ')
@@ -807,16 +836,17 @@ function Feed() {
               💬 의견 보내기
             </button>
             <p>
-              <b>출처</b> · 굿즈레이더는 각 매장 인스타그램의 공개 게시물을 모아 보여줍니다. 게시물의 글과 사진에 대한 권리는
-              해당 매장에 있으며, 각 소식의 <b>인스타그램</b> 버튼으로 원문을 확인할 수 있습니다. 정확한 내용은 매장 게시물을 확인해
-              주세요.
+              <b>출처 안내</b> · 본 서비스는 각 매장 인스타그램의 공개 게시물을 큐레이션하며, 모든 권리는 원저작자(매장)에
+              있습니다. 상세 내용은 원문 게시물을 확인해 주세요.
             </p>
             <p>
-              <b>게시 중단 요청</b> · 매장 운영자분께서 게시물 노출을 원하지 않으시면 매장 인스타그램 아이디와 함께{' '}
+              <b>게시 중단</b> · 노출 중단을 원하시는 매장 관계자는 인스타그램 ID와 함께{' '}
               <a href={`mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent('[굿즈레이더] 게시 중단 요청')}`}>{CONTACT_EMAIL}</a>
-              로 메일을 보내 주세요. 확인 후 해당 매장의 게시물을 내리겠습니다.
+              으로 문의해 주시면 즉시 반영하겠습니다.
             </p>
-            <p className="muted-line">서비스 개선을 위해 개인을 알아볼 수 없는 방문·이용 통계를 수집합니다.</p>
+            <p className="muted-line">
+              <b>데이터 수집</b> · 서비스 품질 향상을 위해 비식별 이용 통계를 수집합니다.
+            </p>
           </footer>
         </main>
       </div>
