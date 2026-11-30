@@ -1,19 +1,16 @@
 // 매장 목록 ("매장" 탭의 [목록]): 등록된 모든 매장을 글이 있든 없든 보여줌
-// - 지역·매장 종류·상품 종류(그 상품을 다루는 매장)·단골 매장은 필터 창(모든 메뉴 공통)을 따름 / 위: 정렬(최근 소식순·가나다순)
+// - 지역·매장 종류·상품 종류(그 상품을 다루는 매장)·단골 매장은 필터 창(모든 메뉴 공통)을 따름 / 정렬: 매장 이름 가나다순 고정
 // - 기본: 시·도별로 묶어서 접기·펼치기 (즐겨찾기가 있는 시·도, 없으면 매장 많은 시·도만 처음에 펼침)
 //   시·도 안에 지역이 여럿이면 세부 지역 칩, 한 번에 30곳씩 그리고 [더 보기]
 // - 검색어가 있거나 단골 매장만 볼 때는 묶지 않고 한 목록
 import { useMemo, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { imageUrl } from './supabase.js'
 import { openStatus } from './hours.js'
 import { track } from './track.js'
 import { FavButton } from './favorites.jsx'
 import { branchSido, groupRegions, ONLINE, sidoOfRegionMap, shopTypeOf } from './regions.js'
 
-const SORTS = [
-  { id: 'recent', label: '최근 소식순' },
-  { id: 'name', label: '가나다순' },
-]
 const RECENT_DAYS = 7
 const DAY = 86400000
 const PAGE = 30 // 한 묶음에 처음 보여줄 매장 수
@@ -21,8 +18,7 @@ const PAGE = 30 // 한 묶음에 처음 보여줄 매장 수
 const STATUS_RANK = { open: 0, before: 1, closed: 2, off: 3, unknown: 4, online: 5 }
 
 const fmtKm = (km) => (km < 1 ? `${Math.round(km * 1000)}m` : `${km < 10 ? km.toFixed(1) : Math.round(km)}km`)
-export default function ShopList({ accounts, branches, posts, regions, shopKinds, goodsTypes, goodsOfShop, favOnly, onClearFilters, query, now, isFav, favCount, onToggleFav, onShopOpen }) {
-  const [sort, setSort] = useState('recent')
+export default function ShopList({ accounts, branches, posts, regions, shopKinds, goodsTypes, goodsOfShop, favOnly, onClearFilters, countSlot, query, now, isFav, favCount, onToggleFav, onShopOpen }) {
   const [opened, setOpened] = useState(null) // 펼친 시·도 (null = 아직 안 건드림 → 기본값)
   const [subPick, setSubPick] = useState({}) // 시·도 → 고른 세부 지역
   const [shownOf, setShownOf] = useState({}) // 묶음 → 보여줄 수
@@ -76,7 +72,7 @@ export default function ShopList({ accounts, branches, posts, regions, shopKinds
   }, [rows, favOnly, shopKinds, goodsTypes, goodsOfShop, isFav, regions, query])
 
   const byName = (a, b) => a.account.display_name.localeCompare(b.account.display_name, 'ko')
-  const sortList = (list) => list.slice().sort(sort === 'name' ? byName : (a, b) => b.latest - a.latest || byName(a, b))
+  const sortList = (list) => list.slice().sort(byName) // 매장 이름 가나다순
 
   const flat = query.trim() !== '' || favOnly
 
@@ -90,10 +86,12 @@ export default function ShopList({ accounts, branches, posts, regions, shopKinds
     return list
   }, [regionGroups, filtered])
 
-  // 처음 펼칠 시·도: 즐겨찾기 매장이 있는 곳, 없으면 매장 가장 많은 곳
+  // 처음 펼칠 시·도: 단골 매장이 있는 곳, 없으면 서울 (서울이 목록에 없으면 맨 위 묶음)
   const defaultOpen = useMemo(() => {
     const favSidos = sections.filter((s) => s.shops.some((r) => isFav(r.account.username))).map((s) => s.sido)
-    return new Set(favSidos.length ? favSidos : sections.slice(0, 1).map((s) => s.sido))
+    if (favSidos.length) return new Set(favSidos)
+    const seoul = sections.find((s) => s.sido === '서울')
+    return new Set((seoul ? [seoul] : sections.slice(0, 1)).map((s) => s.sido))
   }, [sections, isFav])
   const openSet = opened ?? defaultOpen
   const toggleOpen = (sido) => {
@@ -126,31 +124,14 @@ export default function ShopList({ accounts, branches, posts, regions, shopKinds
 
   return (
     <div className="shop-dir">
-      <div className="shop-dir-tools">
-        <div className="toolbar">
+      {/* 매장 수: [목록|지도]·매장 추가 신청과 같은 줄 왼쪽에 그림 */}
+      {countSlot &&
+        createPortal(
           <span className="result-count">
             {filtered.length === rows.length ? `매장 ${rows.length}곳` : `${filtered.length} / ${rows.length}곳`}
-          </span>
-          {(
-            <div className="segmented" role="group" aria-label="매장 정렬">
-              {SORTS.map((s) => (
-                <button
-                  key={s.id}
-                  type="button"
-                  className={sort === s.id ? 'on' : ''}
-                  aria-pressed={sort === s.id}
-                  onClick={() => {
-                    setSort(s.id)
-                    track('sort', `shops:${s.id}`)
-                  }}
-                >
-                  {s.label}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
+          </span>,
+          countSlot,
+        )}
 
       {empty ? (
         <div className="state">

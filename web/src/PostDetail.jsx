@@ -54,7 +54,7 @@ export default function PostDetail({ post, shop, showBranch, now, fav = false, o
                 {shop?.display_name ?? post.account_username}
                 {showBranch && post.branches.length > 0 && <span> · {post.branches.join(', ')}</span>}
               </b>
-              <small>{timeAgo(post.posted_at, now)} · 매장 정보 보기 ›</small>
+              <small>{timeAgo(post.posted_at, now)}</small>
             </span>
           </button>
 

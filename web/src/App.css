@@ -88,16 +88,16 @@
   outline: none;
   resize: vertical;
 }
+.field input::placeholder,
+.field textarea::placeholder {
+  font-size: 14px;
+}
 .field input:focus,
 .field textarea:focus {
   border-color: var(--accent);
 }
 /* 매장 신청: 필수 칸은 눈에 띄게, 선택 칸은 한 단계 연하게 */
 .field-required {
-  padding: 12px;
-  border: 1.5px solid var(--accent);
-  border-radius: 12px;
-  background: var(--accent-soft);
   font-size: 14px;
 }
 .field-required input {
@@ -111,21 +111,6 @@
   font-size: 11px;
   font-weight: 700;
   vertical-align: 1px;
-}
-.field-divider {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 18px 0 12px;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 600;
-}
-.field-divider::before,
-.field-divider::after {
-  content: '';
-  flex: 1;
-  border-top: 1px dashed var(--line);
 }
 .field-optional > span {
   color: var(--muted);
@@ -171,6 +156,11 @@
   opacity: 0.6;
 }
 .modal-done {
+  text-align: center;
+}
+/* 매장 추가 신청 제목 가운데 */
+.modal .request-title {
+  margin-bottom: 20px;
   text-align: center;
 }
 .modal-done p {
@@ -520,6 +510,9 @@
 }
 .post-text {
   margin: 0;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--bg); /* #f3f3f8 (다크 모드에선 어두운 배경색) */
   font-size: 15px;
   line-height: 1.7;
   white-space: pre-line;
@@ -1400,9 +1393,13 @@
   position: relative;
   display: block;
   aspect-ratio: 4 / 5;
+  overflow: hidden;
   background: var(--chip);
 }
+/* 사진을 영역 안에 고정 → 세로로 긴 릴스 썸네일(9:16)도 영역을 늘리지 않음 */
 .card-media img {
+  position: absolute;
+  inset: 0;
   display: block;
   width: 100%;
   height: 100%;
@@ -1764,24 +1761,28 @@
 }
 .to-top {
   position: fixed;
-  right: 16px;
-  bottom: calc(24px + env(safe-area-inset-bottom));
+  /* 본문(.layout 최대 1280px, 좌우 여백 16px) 오른쪽 끝에 맞춤 */
+  right: max(16px, calc((100% - 1280px) / 2 + 16px));
+  /* 평소엔 화면 아래 24px, 푸터가 보이면 푸터 위 16px */
+  bottom: max(calc(24px + env(safe-area-inset-bottom)), calc(var(--footer-in, 0px) + 16px));
   z-index: 25;
   display: flex;
   align-items: center;
   justify-content: center;
   width: 44px;
   height: 44px;
-  border: 1.5px solid var(--brand-pink);
+  border: 0;
   border-radius: 50%;
-  background: var(--brand-navy);
-  color: var(--brand-pink);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+  /* "새 소식 N개" 버튼과 같은 스타일 */
+  background: var(--accent);
+  color: #fff;
+  box-shadow: 0 4px 16px rgba(235, 84, 153, 0.4);
 }
 @media (max-width: 599px) {
   /* 휴대폰: 아래 탭 위로 */
   .to-top {
-    bottom: calc(76px + env(safe-area-inset-bottom));
+    right: 12px;
+    bottom: max(calc(76px + env(safe-area-inset-bottom)), calc(var(--footer-in, 0px) + 16px));
   }
 }
 
@@ -2082,8 +2083,9 @@
   .sidebar .filter-toggles {
     margin-top: auto;
   }
+  /* 본문 너비(최대 1280px)는 그대로, 카드 최소 폭을 줄여 한 줄 4개 */
   .grid {
-    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
   }
 }
 
@@ -2098,6 +2100,10 @@
 }
 .shop-view-switch .segmented {
   grid-column: 2;
+}
+.shop-count-slot {
+  grid-column: 1;
+  min-width: 0;
 }
 .shop-dir-tools {
   display: flex;

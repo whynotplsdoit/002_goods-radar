@@ -142,6 +142,7 @@ function Feed() {
   const [detail, setDetail] = useState(null) // 상세 창에 연 글
   const [sortMode, setSortMode] = useState(saved.sortMode === 'posted' ? 'posted' : 'schedule')
   const [shopView, setShopView] = useState(saved.shopView === 'map' ? 'map' : 'list') // 매장 탭: 목록 | 지도
+  const [shopCountSlot, setShopCountSlot] = useState(null) // 매장 수를 그릴 자리 ([목록|지도] 줄 왼쪽)
   const [now, setNow] = useState(Date.now())
 
   // 자정이 지나도 "오늘" 기준이 맞도록 1분마다 현재 시각 갱신
@@ -314,9 +315,21 @@ function Feed() {
   // 맨 위로 버튼: 한 화면 반 이상 내려가면 보임
   const [showTop, setShowTop] = useState(false)
   useEffect(() => {
-    const onScroll = () => setShowTop(window.scrollY > window.innerHeight * 1.5)
+    // 푸터가 화면에 들어오면 그만큼 버튼을 올려 푸터 위에 머물게 함 (--footer-in = 화면에 보이는 푸터 높이)
+    // 스크롤마다 다시 그리지 않도록 state 대신 CSS 변수로 넘김
+    const onScroll = () => {
+      setShowTop(window.scrollY > window.innerHeight * 1.5)
+      const footer = document.querySelector('.site-footer')
+      const inView = footer ? Math.max(0, window.innerHeight - footer.getBoundingClientRect().top) : 0
+      document.documentElement.style.setProperty('--footer-in', `${Math.round(inView)}px`)
+    }
+    onScroll()
     window.addEventListener('scroll', onScroll, { passive: true })
-    return () => window.removeEventListener('scroll', onScroll)
+    window.addEventListener('resize', onScroll)
+    return () => {
+      window.removeEventListener('scroll', onScroll)
+      window.removeEventListener('resize', onScroll)
+    }
   }, [])
 
   const counts = useMemo(() => {
@@ -650,6 +663,8 @@ function Feed() {
           {status === 'loading' && <div className="state">불러오는 중…</div>}
           {status === 'ready' && isMap && (
             <div className="shop-view-switch">
+              {/* 매장 목록의 "매장 N곳"이 여기(왼쪽 칸)에 그려짐 (ShopList가 portal로 넣음) */}
+              <div className="shop-count-slot" ref={setShopCountSlot} />
               <div className="segmented" role="group" aria-label="매장 보기 방식">
                 {[
                   { id: 'list', label: '목록' },
@@ -677,7 +692,7 @@ function Feed() {
                   track('request_open')
                 }}
               >
-                + 매장 추가 신청
+                + 매장 추가
               </button>
             </div>
           )}
@@ -692,6 +707,7 @@ function Feed() {
               goodsOfShop={goodsOfShop}
               favOnly={favOnly}
               onClearFilters={resetFilters}
+              countSlot={shopCountSlot}
               isFav={isFav}
               favCount={favorites.length}
               onToggleFav={onToggleFav}
