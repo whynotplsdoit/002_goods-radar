@@ -1632,7 +1632,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 8px 0 -4px;
+  margin: 28px 0 -4px;
   font-size: 17px;
   font-weight: 800;
 }
@@ -2011,7 +2011,7 @@
     -webkit-line-clamp: 2;
   }
   .section-title {
-    margin-top: 6px;
+    margin-top: 20px;
     font-size: 16px;
   }
   .new-pill {
