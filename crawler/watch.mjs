@@ -2,7 +2,7 @@
 //
 // 1) 관리자 화면에서 승인된 매장 신청이 있으면 매장 추가 (팔로우 → 첫 수집)
 // 2) 팔로잉 피드 한 페이지만 열어서 매장들의 새 글이 있는지 확인
-// 3) 새 글이 있는 매장만 매장 페이지를 열어 정확히 수집·분류·저장
+// 3) 새 글이 있는 매장만 매장 페이지를 열어 정확히 수집·분류·저장 (피드에서 본 그 매장 글도 함께 저장)
 // 4) 피드에서 놓쳤을 수 있으니, 오래 수집하지 않은 매장 1곳은 매번 직접 확인
 //
 // 사용법
@@ -184,9 +184,13 @@ try {
     const account = byUsername.get(username)
     await pause()
     try {
-      const posts = await retryNetwork(account.displayName, () => fetchAccount(context, username))
+      const page = await retryNetwork(account.displayName, () => fetchAccount(context, username))
+      // 매장 페이지는 최근 12개까지만 보이므로, 피드에서 본 이 매장 글도 함께 저장 (한꺼번에 많이 올려도 빠지지 않게)
+      const codes = new Set(page.map((p) => p.code))
+      const fromFeed = feed.filter((p) => p.owner === username && !codes.has(p.code))
+      const posts = [...page, ...fromFeed]
       const r = await savePosts(account, posts, config.works)
-      await saveProfile(username, posts.profile).catch(() => {}) // 프로필 저장 실패는 수집을 멈추지 않음
+      await saveProfile(username, page.profile).catch(() => {}) // 프로필 저장 실패는 수집을 멈추지 않음
       await markCrawled(username)
       const why = stale?.username === username ? ' (정기 확인)' : ''
       await log(`✓ ${account.displayName}${why}: 새 글 ${r.added}개, 바뀐 글 ${r.updated}개, 사진 ${r.imagesUploaded}장`, { account: username })
