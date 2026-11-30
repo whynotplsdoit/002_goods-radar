@@ -2028,6 +2028,7 @@
   z-index: 1;
 }
 .shop-card-wrap .shop-card {
+  height: 100%; /* 한 줄에 있는 카드 높이를 같게 */
   padding-right: 44px;
 }
 .fav-btn.in-title {

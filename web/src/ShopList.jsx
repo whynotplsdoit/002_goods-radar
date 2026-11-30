@@ -34,11 +34,6 @@ function distanceKm(a, b) {
   return 6371 * 2 * Math.asin(Math.sqrt(h))
 }
 const fmtKm = (km) => (km < 1 ? `${Math.round(km * 1000)}m` : `${km < 10 ? km.toFixed(1) : Math.round(km)}km`)
-const fmtAgo = (ms) => {
-  const d = Math.floor(ms / DAY)
-  return d <= 0 ? '오늘' : d === 1 ? '어제' : d < 30 ? `${d}일 전` : `${Math.floor(d / 30)}달 전`
-}
-
 export default function ShopList({ accounts, branches, posts, regions, query, now, isFav, favCount, onToggleFav, onShopOpen }) {
   const [type, setType] = useState(null) // null = 전체 종류, '★' = 즐겨찾기만
   const [sort, setSort] = useState('recent')
@@ -332,11 +327,10 @@ function ShopCard({ r, now, fav, onToggleFav, onShopOpen }) {
               .filter(Boolean)
               .join(' · ')}
           </span>
-          <span className="shop-card-meta wrap">
+          <span className="shop-card-meta">
             <span className={`open-status ${r.status.kind}`}>{r.status.kind === 'unknown' ? '영업시간 정보 없음' : r.status.text}</span>
-            <span className="dot">·</span>
-            {r.count ? `최근 글 ${fmtAgo(now - r.latest)} · 소식 ${r.count}개` : '아직 모은 소식 없음'}
           </span>
+          <span className="shop-card-meta">소식 {r.count}개</span>
         </span>
       </button>
     </li>
