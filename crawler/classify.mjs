@@ -94,6 +94,9 @@ function classifyCategory(post, account, body) {
   if (post.pinned || hasAny(text, BODY_NOTICE_WORDS)) return '안내'
   // 상품 목록만 있는 글 (토이아일랜드: "⭐️ 룩업 귀멸의칼날 이노스케 ⭐️ ...")
   if (hasAny(text, [...KUJI_WORDS, ...GACHA_WORDS, ...FIGURE_WORDS])) return '입고'
+  // 매장이 모든 글에 "입고되었습니다."를 써서 반복 문구로 지워진 경우 (모와즐: "🆕○○ / 입고되었습니다.")
+  // ("매주 신상 입고" 같은 매장 소개 문구는 빼려고 "입고되었습니다·입고 완료"처럼 끝맺은 말만)
+  if (/입고\s*(되었|됐|완료|했|합니다|됩니다|되어)/.test(withoutHashtags(post.caption ?? ''))) return '입고'
   return '기타'
 }
 
