@@ -110,6 +110,7 @@ function Feed() {
   const [shopKinds, setShopKinds] = useState([]) // 매장 종류 필터 (여러 개, 비어 있으면 전체)
   const [toast, setToast] = useState('')
   const [query, setQuery] = useState('')
+  const [searchFocus, setSearchFocus] = useState(false) // 검색창에 커서 → 인기 키워드 보임
   const [hidePast, setHidePast] = useState(saved.hidePast ?? false)
   const [filtersOpen, setFiltersOpen] = useState(false)
   const filtersRef = useRef(null)
@@ -331,6 +332,22 @@ function Feed() {
       window.removeEventListener('resize', onScroll)
     }
   }, [])
+
+  // 인기 키워드: 최근 30일 글의 작품 태그를 많은 순으로 10개 (검색어를 치면 그 글자가 들어간 것만)
+  const hotWorks = useMemo(() => {
+    const since = Date.now() - 30 * 86400000
+    const n = new Map()
+    for (const p of posts) {
+      if (Date.parse(p.posted_at) < since) continue
+      for (const w of p.works ?? []) n.set(w, (n.get(w) ?? 0) + 1)
+    }
+    return [...n.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ko')).map(([w]) => w)
+  }, [posts])
+  const keywordList = useMemo(() => {
+    const q = query.trim().toLowerCase().replace(/\s+/g, '')
+    const norm = (w) => w.toLowerCase().replace(/\s+/g, '')
+    return (q ? hotWorks.filter((w) => norm(w).includes(q) && norm(w) !== q) : hotWorks).slice(0, 10)
+  }, [hotWorks, query])
 
   const counts = useMemo(() => {
     const c = { 전체: posts.length }
@@ -631,11 +648,36 @@ function Feed() {
                 placeholder="작품·매장·내용 검색"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
+                onFocus={() => setSearchFocus(true)}
+                onBlur={() => setSearchFocus(false)}
                 aria-label="검색"
               />
               <span className="search-icon">
                 <SearchIcon />
               </span>
+              {searchFocus && keywordList.length > 0 && (
+                <div className="search-suggest">
+                  <p className="search-suggest-title">{query.trim() ? '추천 키워드' : '인기 키워드'}</p>
+                  <div className="search-suggest-list">
+                    {keywordList.map((w) => (
+                      <button
+                        key={w}
+                        type="button"
+                        className="search-keyword"
+                        // 누르는 순간 입력칸 포커스가 빠지며 목록이 닫히지 않게
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={(e) => {
+                          setQuery(w)
+                          track('search_keyword', w)
+                          e.currentTarget.closest('.search')?.querySelector('input')?.blur()
+                        }}
+                      >
+                        #{w}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>
