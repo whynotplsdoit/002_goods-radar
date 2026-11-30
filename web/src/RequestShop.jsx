@@ -93,11 +93,7 @@ export default function RequestShop({ accounts, onClose }) {
           </div>
         ) : (
           <form onSubmit={submit}>
-            <h2 id="request-title">매장 추가 신청</h2>
-            <p className="modal-desc">
-              <b>인스타그램만 알려주시면 돼요.</b> 나머지는 몰라도 괜찮아요.
-            </p>
-
+            <h2 id="request-title" className="request-title">매장 추가</h2>
             <label className="field field-required">
               <span>
                 인스타그램 주소 또는 아이디 <em className="tag-required">필수</em>
@@ -114,10 +110,6 @@ export default function RequestShop({ accounts, onClose }) {
               {insta && username && !existing && <small className="hint ok">@{username}</small>}
               {existing && <small className="hint warn">이미 있는 매장: {existing.display_name}</small>}
             </label>
-
-            <div className="field-divider">
-              <span>선택 입력</span>
-            </div>
 
             <label className="field field-optional">
               <span>

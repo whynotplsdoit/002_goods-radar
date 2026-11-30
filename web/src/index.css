@@ -3,7 +3,7 @@
   --brand-navy: #20203e;
   --brand-pink: #eb5499;
 
-  --bg: var(--brand-navy); /* 머리글과 같은 네이비로 통일 */
+  --bg: #f3f3f8; /* 관리자 화면과 같은 밝은 회색 바탕 + 네이비 머리글 */
   --surface: #ffffff;
   --text: #1a1a33;
   --muted: #6b6c80;
@@ -11,6 +11,7 @@
   --accent: var(--brand-pink);
   --accent-soft: #fde8f2;
   --chip: #eeeef4;
+  --panel: #e4e4ee; /* 묶음 바탕: 일정순/최신순 같은 묶음 버튼, 세부 지역 칸 (칩보다 살짝 진하게) */
   /* 머리글: 로고와 같은 네이비 */
   --header-bg: var(--brand-navy);
   --header-text: #ffffff;
@@ -23,8 +24,8 @@
   --cat-콜라보팝업: #a855f7;
   --cat-이벤트안내: #059669;
   --cat-기타: #8a8f98;
-  /* 즐겨찾기(내 매장): 분류 라벨·NEW 와 겹치지 않는 노랑(금색) */
-  --fav: #eab308;
+  /* 단골 매장: 브랜드 핑크 (카드 배지·테두리, ☆ 버튼, 칩 모두 같은 색) */
+  --fav: var(--accent);
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 2px 8px rgba(0, 0, 0, 0.05);
   --header-h: 0px;
   color-scheme: light;
@@ -32,19 +33,19 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #20203e;
-    --surface: #2a2a4c;
+    --bg: #17172e;
+    --surface: #222244;
     --text: #ececf6;
-    --muted: #9c9db8;
-    --line: #313154;
+    --muted: #a2a3bf;
+    --line: #34345a;
     --accent: #f26aa8;
     --accent-soft: #42213f;
     --chip: #2c2c4e;
+    --panel: #2c2c4e;
     --header-bg: #20203e;
     --header-line: #313154;
     --header-input: #2a2a4a;
     --tab-idle: #a9aac8; /* 어두운 배경에서는 네이비가 안 보여서 밝은 남색 */
-    --fav: #facc15;
     --shadow: none;
     color-scheme: dark;
   }
@@ -66,7 +67,7 @@ body {
   background: var(--bg);
   color: var(--text);
   font-family:
-    'Pretendard', -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR',
+    'Pretendard Variable', 'Pretendard', -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR',
     system-ui, sans-serif;
   font-size: 15px;
   line-height: 1.5;
@@ -77,7 +78,8 @@ body {
 
 button,
 input,
-select {
+select,
+textarea {
   font: inherit;
   color: inherit;
 }

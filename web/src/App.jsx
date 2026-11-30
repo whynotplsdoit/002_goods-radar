@@ -9,11 +9,11 @@ import ShopInfo from './ShopInfo.jsx'
 import PostDetail from './PostDetail.jsx'
 import InstallPrompt from './InstallPrompt.jsx'
 import { track } from './track.js'
-import { BoxIcon, MapPinIcon, MegaphoneIcon, RadarIcon, SearchIcon, SlidersIcon, StoreIcon } from './icons.jsx'
+import { BoxIcon, MapPinIcon, MegaphoneIcon, RadarIcon, SearchIcon, SlidersIcon } from './icons.jsx'
 import MapView from './MapView.jsx'
 import ShopList from './ShopList.jsx'
 import { useFavorites } from './favorites.jsx'
-import { groupRegions, ONLINE } from './regions.js'
+import { groupRegions, ONLINE, shopTypeOf, shopTypeRank } from './regions.js'
 import { GROUPS, scheduleOf, sortByPosted, sortBySchedule } from './sort.js'
 
 const SORTS = [
@@ -24,15 +24,22 @@ const SORTS = [
 const TABS = [
   { id: '전체', label: '전체', Icon: RadarIcon },
   { id: '입고', label: '입고', Icon: BoxIcon },
-  { id: '콜라보·팝업', label: '콜라보·팝업', Icon: StoreIcon },
-  { id: '이벤트·안내', label: '이벤트·안내', Icon: MegaphoneIcon },
+  { id: '행사', label: '행사', Icon: MegaphoneIcon },
   { id: 'map', label: '매장', Icon: MapPinIcon }, // 글 목록 대신 매장 [목록 | 지도] (예전 저장값과 맞추려고 id 는 map 유지)
 ]
 const GOODS_TYPES = ['쿠지', '가챠', '피규어', '굿즈']
+// 글 분류(DB category) → 메뉴. 행사 = 콜라보·팝업 + 이벤트·안내
+// TODO(배포 때): 크롤러가 '이벤트·안내'를 '행사'와 '안내'로 나누면 '안내'는 메뉴 없이 전체에서만 보이게
+const TAB_OF_CATEGORY = { 입고: '입고', '콜라보·팝업': '행사', '이벤트·안내': '행사' }
+const tabOf = (category) => TAB_OF_CATEGORY[category] ?? category
 const STORAGE_KEY = 'goods-feed:filters:v2'
+const SEEN_KEY = 'goods-radar:tab-seen' // 분류별로 마지막에 본 오늘 글의 수집 시각 (메뉴 핑크 점)
 const CONTACT_EMAIL = 'whynot.plsdoit@gmail.com' // 게시 중단 요청 받는 메일
 const PAGE_SIZE = 30 // 한 번에 보여줄 글 수
-const NEW_MS = 24 * 3600_000 // 24시간 안에 처음 수집된 글은 "NEW"
+// "오늘" = 한국 날짜 기준 (메뉴 핑크 점)
+const DAY_MS = 24 * 3600_000
+const KST_MS = 9 * 3600_000
+const todayStartKST = (ms) => Math.floor((ms + KST_MS) / DAY_MS) * DAY_MS - KST_MS
 
 // 탭·필터는 이 브라우저에만 기억 (저장이 막혀 있어도 정상 동작)
 function loadSaved() {
@@ -41,6 +48,39 @@ function loadSaved() {
   } catch {
     return {}
   }
+}
+
+// 필터 해제 아이콘: 깔때기 + 사선
+function FilterResetIcon() {
+  return (
+    <svg className="ico-filter-reset" viewBox="0 0 24 24" aria-hidden="true">
+      <mask id="filter-off-cut">
+        <rect width="24" height="24" fill="#fff" />
+        <path d="M3 3l18 18" stroke="#000" strokeWidth="4" strokeLinecap="round" />
+      </mask>
+      <path d="M2 4h20l-7.5 8.5V21l-5-3v-5.5z" fill="currentColor" mask="url(#filter-off-cut)" />
+      <path d="M3 3l18 18" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+// 필터 묶음 제목: 왼쪽 이름, 오른쪽 필터 해제 아이콘 (항상 보임. 고른 게 없으면 회색·안 눌림, 고르면 핑크)
+function FilterLegend({ label, count, onClear }) {
+  return (
+    <legend className="filter-legend">
+      <span>{label}</span>
+      <button
+        type="button"
+        className="filter-clear"
+        onClick={onClear}
+        disabled={count === 0}
+        title="필터 해제"
+        aria-label={`${label} 필터 해제`}
+      >
+        <FilterResetIcon />
+      </button>
+    </legend>
+  )
 }
 
 export default function App() {
@@ -58,7 +98,8 @@ export default function App() {
 function Feed() {
   const { posts, accounts, branches, pending, showPending, status, live, reload } = usePosts()
   const saved = useMemo(loadSaved, [])
-  const [tab, setTab] = useState(saved.tab ?? '전체')
+  // 예전 메뉴(콜라보·팝업, 이벤트·안내)를 보던 사람은 행사로
+  const [tab, setTab] = useState(() => (TABS.some((t) => t.id === tabOf(saved.tab)) ? tabOf(saved.tab) : '전체'))
   const [types, setTypes] = useState(saved.types ?? [])
   const [regions, setRegions] = useState(saved.regions ?? [])
   // 즐겨찾기 매장 (이 브라우저에만 저장) + "즐겨찾기 매장 소식만" 켜기
@@ -66,8 +107,10 @@ function Feed() {
   const { favorites, isFav, toggleFav } = useFavorites()
   const [favOnly, setFavOnly] = useState(saved.favOnly ?? (Array.isArray(saved.shops) && saved.shops.length > 0))
   const [openSido, setOpenSido] = useState(null) // 지역 필터에서 펼친 시·도
+  const [shopKinds, setShopKinds] = useState([]) // 매장 종류 필터 (여러 개, 비어 있으면 전체)
   const [toast, setToast] = useState('')
   const [query, setQuery] = useState('')
+  const [searchFocus, setSearchFocus] = useState(false) // 검색창에 커서 → 인기 키워드 보임
   const [hidePast, setHidePast] = useState(saved.hidePast ?? false)
   const [filtersOpen, setFiltersOpen] = useState(false)
   const filtersRef = useRef(null)
@@ -100,6 +143,7 @@ function Feed() {
   const [detail, setDetail] = useState(null) // 상세 창에 연 글
   const [sortMode, setSortMode] = useState(saved.sortMode === 'posted' ? 'posted' : 'schedule')
   const [shopView, setShopView] = useState(saved.shopView === 'map' ? 'map' : 'list') // 매장 탭: 목록 | 지도
+  const [shopCountSlot, setShopCountSlot] = useState(null) // 매장 수를 그릴 자리 ([목록|지도] 줄 왼쪽)
   const [now, setNow] = useState(Date.now())
 
   // 자정이 지나도 "오늘" 기준이 맞도록 1분마다 현재 시각 갱신
@@ -128,7 +172,7 @@ function Feed() {
     } catch {
       first = false
     }
-    setToast(on ? (first ? '즐겨찾기에 추가했어요 · 이 브라우저에 저장돼요' : '즐겨찾기에 추가했어요') : '즐겨찾기에서 뺐어요')
+    setToast(on ? (first ? '단골 매장에 추가했어요 · 이 브라우저에 저장돼요' : '단골 매장에 추가했어요') : '단골 매장을 해제했어요')
     clearTimeout(toastTimer.current)
     toastTimer.current = setTimeout(() => setToast(''), first ? 3500 : 1800)
   }
@@ -165,6 +209,21 @@ function Feed() {
     return m
   }, [posts])
 
+  // 필터 규칙: 같은 묶음 안에서는 여러 개 중 하나라도(또는), 묶음끼리는 모두 만족(그리고). 아무것도 안 고르면 전체
+  // 매장 종류 (모든 메뉴 공통)
+  const shopTypes = useMemo(() => [...new Set(accounts.map(shopTypeOf))].sort((a, b) => shopTypeRank(a) - shopTypeRank(b)), [accounts])
+  const shopKindOk = (username) => !shopKinds.length || shopKinds.includes(shopTypeOf(shopOf.get(username)))
+  // 매장이 다루는 상품 종류 = 그 매장 글에 붙은 상품 종류 (매장 탭·지도에서 상품 종류 필터에 씀)
+  const goodsOfShop = useMemo(() => {
+    const m = new Map()
+    for (const p of posts) {
+      if (!m.has(p.account_username)) m.set(p.account_username, new Set())
+      for (const t of p.goods_type) m.get(p.account_username).add(t)
+    }
+    return m
+  }, [posts])
+  const shopGoodsOk = (username) => !types.length || types.some((t) => goodsOfShop.get(username)?.has(t))
+
   const postRegions = (p) => {
     const list = p.branches.map((name) => regionOf.get(`${p.account_username}/${name}`)).filter(Boolean)
     return list.length ? list : branches.filter((b) => b.account_username === p.account_username).map((b) => b.region)
@@ -174,11 +233,14 @@ function Feed() {
     const q = query.trim().toLowerCase().replace(/\s+/g, '')
     const now = Date.now()
     return posts.filter((p) => {
-      if (tab === '전체' ? false : p.category !== tab) return false
-      if (tab === '입고' && types.length && !p.goods_type.some((t) => types.includes(t))) return false
+      if (tab !== '전체' && tabOf(p.category) !== tab) return false
+      // 상품 종류: 모든 메뉴 (지금은 입고 글에만 상품 종류가 붙어서 행사에서 고르면 비어 있음 — 배포 때 크롤러 수정)
+      if (types.length && !p.goods_type.some((t) => types.includes(t))) return false
       if (favOnly && !favorites.includes(p.account_username)) return false
       if (regions.length && !postRegions(p).some((r) => regions.includes(r))) return false
-      if (hidePast && p.starts_at && scheduleOf(p, now).group === 'past') return false
+      if (!shopKindOk(p.account_username)) return false
+      // 끝난 행사 숨기기: 마감일이 적힌 글만, 마감일이 지났을 때 숨김 (마감일 없으면 숨기지 않음)
+      if (hidePast && p.ends_at && scheduleOf(p, now).group === 'past') return false
       if (q) {
         const hay = [p.caption, ...p.works, shopOf.get(p.account_username)?.display_name]
           .join(' ')
@@ -189,7 +251,7 @@ function Feed() {
       return true
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [posts, tab, types, regions, favOnly, favorites, query, hidePast, shopOf, regionOf])
+  }, [posts, tab, types, regions, shopKinds, favOnly, favorites, query, hidePast, shopOf, regionOf])
 
   const sorted = useMemo(
     () => (sortMode === 'posted' ? sortByPosted(visible) : sortBySchedule(visible, now)),
@@ -202,9 +264,14 @@ function Feed() {
   const mapBranches = useMemo(
     () =>
       branches.filter(
-        (b) => regions.length === 0 || regions.includes(b.region),
+        (b) =>
+          (regions.length === 0 || regions.includes(b.region)) &&
+          shopKindOk(b.account_username) &&
+          shopGoodsOk(b.account_username) &&
+          (!favOnly || favorites.includes(b.account_username)),
       ),
-    [branches, regions],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [branches, regions, shopKinds, types, goodsOfShop, favOnly, favorites, shopOf],
   )
 
   // 구역별 개수 (오늘·진행 중 / 앞으로 예정 / 지난 소식)
@@ -249,24 +316,109 @@ function Feed() {
   // 맨 위로 버튼: 한 화면 반 이상 내려가면 보임
   const [showTop, setShowTop] = useState(false)
   useEffect(() => {
-    const onScroll = () => setShowTop(window.scrollY > window.innerHeight * 1.5)
+    // 푸터가 화면에 들어오면 그만큼 버튼을 올려 푸터 위에 머물게 함 (--footer-in = 화면에 보이는 푸터 높이)
+    // 스크롤마다 다시 그리지 않도록 state 대신 CSS 변수로 넘김
+    const onScroll = () => {
+      setShowTop(window.scrollY > window.innerHeight * 1.5)
+      const footer = document.querySelector('.site-footer')
+      const inView = footer ? Math.max(0, window.innerHeight - footer.getBoundingClientRect().top) : 0
+      document.documentElement.style.setProperty('--footer-in', `${Math.round(inView)}px`)
+    }
+    onScroll()
     window.addEventListener('scroll', onScroll, { passive: true })
-    return () => window.removeEventListener('scroll', onScroll)
+    window.addEventListener('resize', onScroll)
+    return () => {
+      window.removeEventListener('scroll', onScroll)
+      window.removeEventListener('resize', onScroll)
+    }
   }, [])
+
+  // 인기 키워드: 최근 30일 글의 작품 태그를 많은 순으로 10개 (검색어를 치면 그 글자가 들어간 것만)
+  const hotWorks = useMemo(() => {
+    const since = Date.now() - 30 * 86400000
+    const n = new Map()
+    for (const p of posts) {
+      if (Date.parse(p.posted_at) < since) continue
+      for (const w of p.works ?? []) n.set(w, (n.get(w) ?? 0) + 1)
+    }
+    return [...n.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ko')).map(([w]) => w)
+  }, [posts])
+  const keywordList = useMemo(() => {
+    const q = query.trim().toLowerCase().replace(/\s+/g, '')
+    const norm = (w) => w.toLowerCase().replace(/\s+/g, '')
+    return (q ? hotWorks.filter((w) => norm(w).includes(q) && norm(w) !== q) : hotWorks).slice(0, 10)
+  }, [hotWorks, query])
 
   const counts = useMemo(() => {
     const c = { 전체: posts.length }
-    for (const p of posts) c[p.category] = (c[p.category] ?? 0) + 1
+    for (const p of posts) c[tabOf(p.category)] = (c[tabOf(p.category)] ?? 0) + 1
     return c
   }, [posts])
 
+  // 메뉴 핑크 점: 그 분류에 오늘(한국 날짜) 올라온 글 중 안 본 게 있으면 표시
+  // 그 메뉴를 보면 본 것으로 침(보는 동안 들어온 글 포함) / "전체"를 보면 모두 본 것 / 전체 점 = 어느 분류든 안 본 오늘 글
+  // 본 뒤에 오늘 글이 또 올라오면 다시 뜨고, 자정이 지나면 어제 글은 빠져서 사라짐
+  const todayStart = todayStartKST(now)
+  const latestByCat = useMemo(() => {
+    const m = {}
+    for (const p of posts) {
+      if (Date.parse(p.posted_at) < todayStart) continue
+      const t = Date.parse(p.first_seen_at) || 0
+      const k = tabOf(p.category)
+      if (t > (m[k] ?? 0)) m[k] = t
+    }
+    return m
+  }, [posts, todayStart])
+  const [seen, setSeen] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem(SEEN_KEY))
+    } catch {
+      return null
+    }
+  })
+  useEffect(() => {
+    if (status !== 'ready') return
+    setSeen((prev) => {
+      const next = { ...(prev ?? {}) }
+      let changed = !prev
+      const mark = (c) => {
+        if ((latestByCat[c] ?? 0) > (next[c] ?? 0)) {
+          next[c] = latestByCat[c]
+          changed = true
+        }
+      }
+      if (tab === '전체') Object.keys(latestByCat).forEach(mark)
+      else if (tab !== 'map') mark(tab)
+      if (!changed) return prev
+      try {
+        localStorage.setItem(SEEN_KEY, JSON.stringify(next))
+      } catch {
+        /* 저장 못 해도 화면은 그대로 */
+      }
+      return next
+    })
+  }, [status, latestByCat, tab])
+  const hasNew = useMemo(() => {
+    const r = {}
+    for (const [c, t] of Object.entries(latestByCat)) {
+      if (t > (seen?.[c] ?? 0)) r[c] = r['전체'] = true
+    }
+    // "새 소식 N개" 버튼 뒤에서 기다리는 글(아직 목록에 안 넣은 글)은 못 본 글이라 무조건 점
+    for (const p of pending) {
+      if (Date.parse(p.posted_at) >= todayStart) r[tabOf(p.category)] = r['전체'] = true
+    }
+    return r
+  }, [seen, latestByCat, pending, todayStart])
+
   const toggle = (list, setList, value) =>
     setList(list.includes(value) ? list.filter((v) => v !== value) : [...list, value])
-  const activeFilters = types.length + regions.length + (favOnly ? 1 : 0) + (hidePast ? 1 : 0)
+  const activeFilters = types.length + regions.length + shopKinds.length + (favOnly ? 1 : 0) + (hidePast ? 1 : 0)
 
   const resetFilters = () => {
     setTypes([])
     setRegions([])
+    setOpenSido(null)
+    setShopKinds([])
     setFavOnly(false)
     setHidePast(false)
     setQuery('')
@@ -286,32 +438,17 @@ function Feed() {
 
   const filters = (
     <div className="filters">
-      {tab === '입고' && (
-        <fieldset>
-          <legend>상품 종류</legend>
-          <div className="chips">
-            {GOODS_TYPES.map((t) => (
-              <button
-                key={t}
-                type="button"
-                className={`chip${types.includes(t) ? ' on' : ''}`}
-                aria-pressed={types.includes(t)}
-                onClick={() => {
-                  toggle(types, setTypes, t)
-                  track('filter', 'type', { value: t, on: !types.includes(t) })
-                }}
-              >
-                {t}
-              </button>
-            ))}
-          </div>
-        </fieldset>
-      )}
+      {/* 지역: 모든 메뉴 공통이라 맨 위 고정 */}
       <fieldset>
-        <legend>
-          지역{' '}
-          {regions.length > 0 && <span className="legend-note">{regions.join('·')}</span>}
-        </legend>
+        <FilterLegend
+          label="지역"
+          count={regions.length}
+          onClear={() => {
+            setRegions([])
+            setOpenSido(null)
+            track('filter', 'region_clear')
+          }}
+        />
         {/* 시·도로 묶음: 지역이 하나뿐인 시·도는 바로 고르고, 여러 곳이면 펼쳐서 고름 */}
         <div className="chips">
           {regionGroups.map(([sido, list]) => {
@@ -332,7 +469,7 @@ function Feed() {
                   } else setOpenSido(openSido === sido ? null : sido)
                 }}
               >
-                {sido === ONLINE ? '🛒 ' : ''}{single ? (list[0] === sido ? sido : `${sido} ${list[0]}`) : sido}
+                {sido === ONLINE ? '🛒 ' : ''}{sido /* 매장 탭처럼 시·도 이름만 */}
                 {!single && (picked ? ` ${picked}` : ' ▾')}
               </button>
             )
@@ -374,63 +511,89 @@ function Feed() {
           </div>
         )}
       </fieldset>
+      {/* 매장 종류: 모든 메뉴 공통, 여러 개 선택 */}
       <fieldset>
-        <legend>즐겨찾기 매장</legend>
-        <label className={`check fav-only${favOnly ? ' on' : ''}`}>
-          <input
-            type="checkbox"
-            checked={favOnly}
-            onChange={(e) => {
-              setFavOnly(e.target.checked)
-              track('filter', 'favorite_only', { on: e.target.checked })
+        <FilterLegend
+          label="매장 종류"
+          count={shopKinds.length}
+          onClear={() => {
+            setShopKinds([])
+            track('filter', 'shop_type_clear')
+          }}
+        />
+        <div className="chips">
+          {shopTypes.map((t) => (
+            <button
+              key={t}
+              type="button"
+              className={`chip${shopKinds.includes(t) ? ' on' : ''}`}
+              aria-pressed={shopKinds.includes(t)}
+              onClick={() => {
+                toggle(shopKinds, setShopKinds, t)
+                track('filter', 'shop_type', { value: t, on: !shopKinds.includes(t) })
+              }}
+            >
+              {t}
+            </button>
+          ))}
+        </div>
+      </fieldset>
+      {/* 상품 종류: 모든 메뉴 공통, 여러 개 선택 (매장 탭에서는 그 상품을 다루는 매장) */}
+      {(
+        <fieldset>
+          <FilterLegend
+            label="상품 종류"
+            count={types.length}
+            onClear={() => {
+              setTypes([])
+              track('filter', 'type_clear')
             }}
           />
-          ★ 즐겨찾기 매장 소식만
-        </label>
-        {favorites.length > 0 ? (
-          <ul className="fav-list">
-            {favorites.map((u) => (
-              <li key={u}>
-                <span>{shopOf.get(u)?.display_name ?? u}</span>
-                <button type="button" aria-label={`${shopOf.get(u)?.display_name ?? u} 즐겨찾기 해제`} onClick={() => onToggleFav(u)}>
-                  ✕
-                </button>
-              </li>
+          <div className="chips">
+            {GOODS_TYPES.map((t) => (
+              <button
+                key={t}
+                type="button"
+                className={`chip${types.includes(t) ? ' on' : ''}`}
+                aria-pressed={types.includes(t)}
+                onClick={() => {
+                  toggle(types, setTypes, t)
+                  track('filter', 'type', { value: t, on: !types.includes(t) })
+                }}
+              >
+                {t}
+              </button>
             ))}
-          </ul>
-        ) : (
-          <p className="fav-empty">
-            매장 탭이나 매장 정보 창의 ☆를 눌러 자주 가는 매장을 저장해 보세요.{' '}
-            <button type="button" className="link-btn" onClick={goShops}>
-              매장 보러 가기
-            </button>
-          </p>
-        )}
-        <button
-          type="button"
-          className="add-shop"
-          onClick={() => {
-            setRequestOpen(true)
-            track('request_open')
-          }}
-        >
-          + 매장 추가 신청
-        </button>
-      </fieldset>
-      {(
-        <label className="check">
-          <input type="checkbox" checked={hidePast} onChange={(e) => {
-            setHidePast(e.target.checked)
-            track('filter', 'hide_past', { on: e.target.checked })
-          }} />
-          끝난 행사 숨기기
-        </label>
+          </div>
+        </fieldset>
       )}
       {activeFilters > 0 && (
         <button type="button" className="link-btn" onClick={resetFilters}>
           필터 초기화
         </button>
       )}
+      {/* 켜고 끄는 보기 설정: 필터 맨 아래 고정 */}
+      <div className="filter-toggles">
+        {[
+          { id: 'favorite_only', label: '단골 매장 소식만 보기', on: favOnly, set: setFavOnly },
+          { id: 'hide_past', label: '끝난 행사 숨기기', on: hidePast, set: setHidePast },
+        ].map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="switch"
+            aria-checked={t.on}
+            className={`toggle-row${t.on ? ' on' : ''}`}
+            onClick={() => {
+              t.set(!t.on)
+              track('filter', t.id, { on: !t.on })
+            }}
+          >
+            <span>{t.label}</span>
+            <span className="switch" aria-hidden="true" />
+          </button>
+        ))}
+      </div>
     </div>
   )
 
@@ -449,10 +612,24 @@ function Feed() {
                 selectTab('전체')
               }}
             >
-              <img className="logo-icon" src="/favicon-64.png" alt="" width="30" height="30" />
-              굿즈레이더
+              <img className="logo-icon" src="/favicon-64.png" alt="" width="36" height="36" />
+              <span className="logo-text">굿즈레이더</span>
             </button>
           </h1>
+          <nav className="tabs top-tabs" aria-label="분류">
+            {TABS.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                className={`tab${tab === t.id ? ' on' : ''}`}
+                aria-current={tab === t.id ? 'page' : undefined}
+                onClick={() => selectTab(t.id)}
+              >
+                {t.label}
+                {hasNew[t.id] && <span className="tab-dot" aria-label="새 글" />}
+              </button>
+            ))}
+          </nav>
           <div className="header-tools">
             <button
               type="button"
@@ -465,34 +642,45 @@ function Feed() {
             >
               <SlidersIcon />
             </button>
-            <div className="search">
+            <div className={`search${query ? ' has-value' : ''}`}>
               <input
                 type="search"
                 placeholder="작품·매장·내용 검색"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
+                onFocus={() => setSearchFocus(true)}
+                onBlur={() => setSearchFocus(false)}
                 aria-label="검색"
               />
               <span className="search-icon">
                 <SearchIcon />
               </span>
+              {searchFocus && keywordList.length > 0 && (
+                <div className="search-suggest">
+                  <p className="search-suggest-title">{query.trim() ? '추천 키워드' : '인기 키워드'}</p>
+                  <div className="search-suggest-list">
+                    {keywordList.map((w) => (
+                      <button
+                        key={w}
+                        type="button"
+                        className="search-keyword"
+                        // 누르는 순간 입력칸 포커스가 빠지며 목록이 닫히지 않게
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={(e) => {
+                          setQuery(w)
+                          track('search_keyword', w)
+                          e.currentTarget.closest('.search')?.querySelector('input')?.blur()
+                        }}
+                      >
+                        #{w}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>
-        <nav className="tabs top-tabs" aria-label="분류">
-          {TABS.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              className={`tab${tab === t.id ? ' on' : ''}`}
-              aria-current={tab === t.id ? 'page' : undefined}
-              onClick={() => selectTab(t.id)}
-            >
-              {t.label}
-              <span className="count">{t.id === 'map' ? accounts.length : counts[t.id] ?? 0}</span>
-            </button>
-          ))}
-        </nav>
         {filtersOpen && (
           <div className="mobile-filters" ref={filtersRef}>
             {filters}
@@ -517,6 +705,8 @@ function Feed() {
           {status === 'loading' && <div className="state">불러오는 중…</div>}
           {status === 'ready' && isMap && (
             <div className="shop-view-switch">
+              {/* 매장 목록의 "매장 N곳"이 여기(왼쪽 칸)에 그려짐 (ShopList가 portal로 넣음) */}
+              <div className="shop-count-slot" ref={setShopCountSlot} />
               <div className="segmented" role="group" aria-label="매장 보기 방식">
                 {[
                   { id: 'list', label: '목록' },
@@ -536,6 +726,16 @@ function Feed() {
                   </button>
                 ))}
               </div>
+              <button
+                type="button"
+                className="add-shop"
+                onClick={() => {
+                  setRequestOpen(true)
+                  track('request_open')
+                }}
+              >
+                + 매장 추가
+              </button>
             </div>
           )}
           {status === 'ready' && isMap && shopView === 'list' && (
@@ -544,6 +744,12 @@ function Feed() {
               branches={branches}
               posts={posts}
               regions={regions}
+              shopKinds={shopKinds}
+              goodsTypes={types}
+              goodsOfShop={goodsOfShop}
+              favOnly={favOnly}
+              onClearFilters={resetFilters}
+              countSlot={shopCountSlot}
               isFav={isFav}
               favCount={favorites.length}
               onToggleFav={onToggleFav}
@@ -579,7 +785,7 @@ function Feed() {
             <div className="state">
               <p>
                 {favOnly && favorites.length === 0
-                  ? '즐겨찾기한 매장이 없어요. 매장 탭에서 ☆를 눌러 자주 가는 매장을 저장해 보세요.'
+                  ? '단골 매장이 없어요. 매장 탭에서 하트를 눌러 단골 매장을 추가해 보세요.'
                   : '조건에 맞는 소식이 없습니다.'}
               </p>
               {favOnly && favorites.length === 0 && (
@@ -645,7 +851,6 @@ function Feed() {
                     shopName={shopOf.get(p.account_username)?.display_name ?? p.account_username}
                     showBranch={(branchCount.get(p.account_username) ?? 0) > 1}
                     fav={isFav(p.account_username)}
-                    isNew={now - new Date(p.first_seen_at).getTime() < NEW_MS && now - new Date(p.posted_at).getTime() < NEW_MS}
                     onOpen={() => {
                       setDetail(p)
                       track('more', p.code, { shop: p.account_username })
@@ -689,16 +894,17 @@ function Feed() {
               💬 의견 보내기
             </button>
             <p>
-              <b>출처</b> · 굿즈레이더는 각 매장 인스타그램의 공개 게시물을 모아 보여줍니다. 게시물의 글과 사진에 대한 권리는
-              해당 매장에 있으며, 각 소식의 <b>인스타그램</b> 버튼으로 원문을 확인할 수 있습니다. 정확한 내용은 매장 게시물을 확인해
-              주세요.
+              <b>출처 안내</b> · 본 서비스는 각 매장 인스타그램의 공개 게시물을 큐레이션하며, 모든 권리는 원저작자(매장)에
+              있습니다. 상세 내용은 원문 게시물을 확인해 주세요.
             </p>
             <p>
-              <b>게시 중단 요청</b> · 매장 운영자분께서 게시물 노출을 원하지 않으시면 매장 인스타그램 아이디와 함께{' '}
+              <b>게시 중단</b> · 노출 중단을 원하시는 매장 관계자는 인스타그램 ID와 함께{' '}
               <a href={`mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent('[굿즈레이더] 게시 중단 요청')}`}>{CONTACT_EMAIL}</a>
-              로 메일을 보내 주세요. 확인 후 해당 매장의 게시물을 내리겠습니다.
+              으로 문의해 주시면 즉시 반영하겠습니다.
             </p>
-            <p className="muted-line">서비스 개선을 위해 개인을 알아볼 수 없는 방문·이용 통계를 수집합니다.</p>
+            <p className="muted-line">
+              <b>데이터 수집</b> · 서비스 품질 향상을 위해 비식별 이용 통계를 수집합니다.
+            </p>
           </footer>
         </main>
       </div>
@@ -714,6 +920,7 @@ function Feed() {
           >
             <span className="tab-icon">
               <t.Icon />
+              {hasNew[t.id] && <span className="tab-dot" aria-label="새 글" />}
             </span>
             {t.label}
           </button>
