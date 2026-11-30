@@ -1,4 +1,4 @@
-# 002 굿즈레이더
+# 002 [굿즈레이더](https://goods-radar-xi.vercel.app)
 
 <img src="assets/logo.png" alt="굿즈레이더 로고" width="120" />
 
