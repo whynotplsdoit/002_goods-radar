@@ -23,6 +23,14 @@ import { cleanupRecords, deleteExpiredPosts, loadDeletedCodes, summarize } from 
 import fs from 'node:fs'
 import path from 'node:path'
 import { PROFILE_DIR } from './profile.mjs'
+import { fetchFollowing, deleteShop } from './following.mjs'
+
+// 언팔한 매장 정리: 하루 한 번 메인 계정 팔로잉 목록을 읽어, 목록에 없는 매장은 삭제
+// 잘못 읽었을 때 한꺼번에 지우지 않도록: 목록이 너무 적거나 지울 매장이 많으면 지우지 않고 알림만
+const UNFOLLOW_STATE = path.join(path.dirname(PROFILE_DIR), 'unfollow-state.json')
+const UNFOLLOW_MIN_LIST = 50 // 팔로잉 목록이 이보다 적으면 잘못 읽은 것으로 봄
+const UNFOLLOW_MAX_DELETE = 5 // 한 번에 이보다 많이 지워야 하면 지우지 않고 알림
+const todayKST = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' })
 
 // 지난번 피드 확인 시각: 이번엔 그 시각(10분 여유)까지 피드를 내려 실행 사이 글을 빠짐없이 봄
 const FEED_STATE = path.join(path.dirname(PROFILE_DIR), 'feed-state.json')
@@ -78,7 +86,7 @@ const known = new Set([...recent.map((r) => r.code), ...(await loadDeletedCodes(
 
 const context = await openBrowser()
 let failed = 0
-const alerts = { loginRequired: false, errors: [], added: [], discovered: [], feedSeen: [], feedMissed: [] } // 알림용
+const alerts = { loginRequired: false, errors: [], added: [], discovered: [], feedSeen: [], feedMissed: [], unfollowed: [] } // 알림용
 try {
   // 0) 새 매장 신청 자동 검토 (한 번에 1건, 표에 자동 검토 칸이 없으면 건너뜀)
   const { data: toReview } = await db
@@ -224,6 +232,42 @@ try {
       await log(`✗ ${account.displayName}: ${shortError(err)}`, { level: 'error', account: username })
       alerts.errors.push(`${account.displayName}: ${shortError(err)}`)
     }
+  }
+
+  // 5) 언팔한 매장 정리 (하루 한 번)
+  let unfollowState = {}
+  try {
+    unfollowState = JSON.parse(fs.readFileSync(UNFOLLOW_STATE, 'utf8'))
+  } catch {
+    // 처음
+  }
+  if (unfollowState.date !== todayKST()) {
+    try {
+      await pause()
+      const following = await fetchFollowing(context)
+      const { data: shops, error: se } = await db.from('accounts').select('username, display_name')
+      if (se) throw new Error(se.message)
+      const gone = shops.filter((s) => !following.has(s.username))
+      if (following.size < UNFOLLOW_MIN_LIST) {
+        throw new Error(`팔로잉 목록이 ${following.size}개만 읽혀서 언팔 매장 정리를 건너뜀`)
+      } else if (gone.length > UNFOLLOW_MAX_DELETE) {
+        throw new Error(
+          `팔로잉 목록에 없는 매장이 ${gone.length}곳이라 지우지 않음 (한 번에 ${UNFOLLOW_MAX_DELETE}곳까지만 자동 삭제): ${gone.map((s) => '@' + s.username).join(', ')}`,
+        )
+      }
+      for (const s of gone) {
+        await deleteShop(s.username)
+        await log(`🗑 언팔한 매장 삭제: ${s.display_name} (@${s.username})`, { account: s.username })
+        alerts.unfollowed.push(`${s.display_name} (@${s.username})`)
+      }
+      await log(`팔로잉 목록 확인: ${following.size}개, 언팔한 매장 ${gone.length}곳 삭제`)
+    } catch (err) {
+      if (err instanceof LoginRequiredError) throw err
+      await log(`✗ 언팔 매장 정리: ${shortError(err)}`, { level: 'error' })
+      alerts.errors.push(`언팔 매장 정리: ${shortError(err)}`)
+    }
+    // 실패해도 오늘은 다시 시도하지 않음 (15분마다 팔로잉 목록을 읽지 않도록)
+    fs.writeFileSync(UNFOLLOW_STATE, JSON.stringify({ date: todayKST() }), 'utf8')
   }
 } catch (err) {
   failed++

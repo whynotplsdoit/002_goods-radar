@@ -62,6 +62,15 @@ export async function cleanupRecords(now = Date.now()) {
     .in('status', ['done', 'rejected'])
     .or(`reviewed_at.lt.${reqBefore},and(reviewed_at.is.null,created_at.lt.${reqBefore})`)
   if (q.error) throw new Error(`매장 신청 기록 정리: ${q.error.message}`)
+  // 처리 내역에는 실제 사용자가 신청한 것만 남김 (2026-12-01 사용자 결정)
+  // 크롤러가 넣은 신청(네이버 자동 탐색, 관리자가 팔로우한 계정)이 거절·완료되면 바로 지움
+  const auto = await db
+    .from('shop_requests')
+    .delete({ count: 'exact' })
+    .in('status', ['done', 'rejected'])
+    .or('note.like.자동 탐색%,note.like.관리자가 팔로우한 계정%')
+  if (auto.error) throw new Error(`매장 신청 기록 정리: ${auto.error.message}`)
+  q.count = (q.count ?? 0) + (auto.count ?? 0)
   // 자동으로 걸러진 스팸 의견 (17-feedback-filter.sql 전이면 0)
   const s = await db.from('feedback').delete({ count: 'exact' }).eq('status', 'spam').lt('created_at', new Date(now - SPAM_KEEP_DAYS * DAY).toISOString())
   return { logs: l.count ?? 0, records: r.count ?? 0, events: e.error ? 0 : e.count ?? 0, requests: q.count ?? 0, spam: s.error ? 0 : s.count ?? 0 }

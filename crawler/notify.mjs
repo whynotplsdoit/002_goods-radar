@@ -52,12 +52,16 @@ export function pickErrorAlerts(errors, state, now = Date.now()) {
 const FEED_MISS_ALERT = 2
 
 export async function notifyAdmin(
-  { loginRequired = false, searchLoginRequired = false, errors = [], discovered = [], feedSeen = [], feedMissed = [] } = {},
+  { loginRequired = false, searchLoginRequired = false, errors = [], discovered = [], feedSeen = [], feedMissed = [], unfollowed = [] } = {},
   log = console.log,
 ) {
   if (!alertConfigured()) return
   const state = await loadState()
   try {
+    // 언팔해서 매장 목록에서 삭제한 매장
+    if (unfollowed.length) {
+      await sendAlert(`🗑 언팔한 매장 ${unfollowed.length}곳을 매장 목록에서 삭제했습니다.\n${unfollowed.join(', ')}`, ADMIN_URL + '?tab=shops')
+    }
     // 팔로우했지만 사이트에 없던 계정 → 자동 추가 시작
     if (discovered.length) {
       await sendAlert(`👀 팔로우 중인데 사이트에 없던 계정 ${discovered.length}곳을 자동 추가합니다.\n${discovered.map((u) => '@' + u).join(', ')}`, ADMIN_URL + '?tab=requests')
