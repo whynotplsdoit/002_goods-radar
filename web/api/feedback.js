@@ -109,7 +109,7 @@ export async function POST(request) {
   const context = body?.context ? String(body.context).slice(0, 200) : null
   const ua = String(request.headers.get('user-agent') ?? '').slice(0, 300) || null
   const sender = /^[a-z0-9]{8,64}$/i.test(body?.sender ?? '') ? body.sender : null
-  if (message.length < 2 || message.length > 1000) return json({ error: 'length' }, 400)
+  if (message.length < 5 || message.length > 1000) return json({ error: 'length' }, 400)
 
   const db = createClient(env('SUPABASE_URL'), env('SUPABASE_SECRET_KEY'), { auth: { persistSession: false } })
   const ago = (ms) => new Date(Date.now() - ms).toISOString()

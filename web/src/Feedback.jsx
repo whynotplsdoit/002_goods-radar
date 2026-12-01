@@ -9,6 +9,7 @@ const KINDS = [
   { id: '오류', hint: '화면이 이상하거나 버튼이 안 눌려요' },
   { id: '정보 수정', hint: '분류·일정·영업시간이 틀렸어요' },
 ]
+const MIN_LEN = 5 // 앞뒤 공백을 빼고 이 글자 수 이상 적어야 보내기 버튼이 눌림
 
 // 브라우저별 무작위 번호 (연속 전송 막기용, 개인정보 아님)
 function senderId() {
@@ -39,7 +40,7 @@ export default function Feedback({ context, onClose }) {
     e.preventDefault()
     setError('')
     const text = message.trim()
-    if (text.length < 2) return setError('내용을 조금 더 적어 주세요.')
+    if (text.length < MIN_LEN) return
     setState('sending')
     // 검사 서버(/api/feedback)가 스팸을 거르고 저장
     let status = 0
@@ -84,8 +85,7 @@ export default function Feedback({ context, onClose }) {
           </div>
         ) : (
           <form onSubmit={submit}>
-            <h2 id="feedback-title">의견 보내기</h2>
-            <p className="modal-desc">불편한 점, 바라는 기능, 틀린 정보 무엇이든 알려주세요.</p>
+            <h2 id="feedback-title" className="modal-title">의견 보내기</h2>
 
             <div className="chips feedback-kinds" role="radiogroup" aria-label="종류">
               {KINDS.map((k) => (
@@ -103,18 +103,16 @@ export default function Feedback({ context, onClose }) {
             </div>
 
             <label className="field">
-              <span>
-                내용 <em>필수</em>
-              </span>
+              <span>내용</span>
               <textarea
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
-                placeholder={`예: ${KINDS.find((k) => k.id === kind).hint}`}
+                placeholder="불편한 점, 바라는 기능, 틀린 정보 무엇이든 알려주세요."
                 maxLength={1000}
                 rows={5}
                 required
               />
-              <small className="hint">{message.length}/1000 · 답장은 드리지 못해요. 연락처는 적지 말아 주세요.</small>
+              <small className="hint">{message.length}/1000</small>
             </label>
 
             {error && <p className="form-error">{error}</p>}
@@ -123,7 +121,7 @@ export default function Feedback({ context, onClose }) {
               <button type="button" className="btn" onClick={onClose}>
                 취소
               </button>
-              <button type="submit" className="btn btn-primary" disabled={state === 'sending'}>
+              <button type="submit" className="btn btn-primary" disabled={state === 'sending' || message.trim().length < MIN_LEN}>
                 {state === 'sending' ? '보내는 중…' : '보내기'}
               </button>
             </div>

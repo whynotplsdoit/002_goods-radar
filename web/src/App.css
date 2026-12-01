@@ -158,8 +158,8 @@
 .modal-done {
   text-align: center;
 }
-/* 매장 추가 신청 제목 가운데 */
-.modal .request-title {
+/* 입력 창 제목 (매장 추가·의견 보내기): 가운데 + 아래 여백 */
+.modal .modal-title {
   margin-bottom: 20px;
   text-align: center;
 }
