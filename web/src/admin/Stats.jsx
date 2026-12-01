@@ -16,6 +16,8 @@ const DAY = 86400000
 const KST = 9 * 3600000
 
 const kstDay = (iso) => new Date(new Date(iso).getTime() + KST).toISOString().slice(0, 10)
+// 기간 시작 시각: 한국 날짜 기준 (오늘 = 오늘 0시부터, 7일 = 6일 전 0시부터 오늘까지)
+const periodStart = (days) => Math.floor((Date.now() + KST) / DAY) * DAY - KST - (days - 1) * DAY
 const count = (arr, keyFn) => {
   const m = new Map()
   for (const x of arr) {
@@ -62,7 +64,7 @@ export default function Stats() {
   const load = useCallback(async () => {
     setRows(null)
     setError('')
-    const since = new Date(Date.now() - days * DAY).toISOString()
+    const since = new Date(periodStart(days)).toISOString()
     const all = []
     for (let from = 0; from < MAX_ROWS; from += PAGE) {
       const { data, error: err } = await supabase
@@ -116,7 +118,7 @@ export default function Stats() {
 
   const favs = useMemo(() => {
     if (!favRows) return null
-    const since = Date.now() - days * DAY
+    const since = periodStart(days)
     const last = new Map() // "방문자|매장" → 마지막 상태
     const shop = new Map() // 매장 → { now, added, removed } (added/removed 는 고른 기간 안)
     const get = (u) => shop.get(u) ?? shop.set(u, { now: 0, added: 0, removed: 0 }).get(u)
