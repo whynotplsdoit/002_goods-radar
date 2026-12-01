@@ -23,7 +23,7 @@ import { cleanupRecords, deleteExpiredPosts, loadDeletedCodes, summarize } from 
 import fs from 'node:fs'
 import path from 'node:path'
 import { PROFILE_DIR } from './profile.mjs'
-import { fetchFollowing, deleteShop } from './following.mjs'
+import { fetchFollowing, fetchRecentFollowing, deleteShop } from './following.mjs'
 
 // 언팔한 매장 정리: 하루 한 번 메인 계정 팔로잉 목록을 읽어, 목록에 없는 매장은 삭제
 // 잘못 읽었을 때 한꺼번에 지우지 않도록: 목록이 너무 적거나 지울 매장이 많으면 지우지 않고 알림만
@@ -86,16 +86,20 @@ const known = new Set([...recent.map((r) => r.code), ...(await loadDeletedCodes(
 
 const context = await openBrowser()
 let failed = 0
+const addedNow = new Set() // 이번 실행에서 추가한 매장 (config 를 실행 처음에 읽어서 아직 목록에 없음)
 const alerts = { loginRequired: false, errors: [], added: [], discovered: [], feedSeen: [], feedMissed: [], unfollowed: [] } // 알림용
 try {
   // 0) 새 매장 신청 자동 검토 (한 번에 1건, 표에 자동 검토 칸이 없으면 건너뜀)
-  const { data: toReview } = await db
+  // 관리자가 팔로우한 계정은 바로 넣도록 한 번에 5건까지, 그 밖의 신청은 1건
+  const { data: unchecked } = await db
     .from('shop_requests')
     .select('*')
     .eq('status', 'pending')
     .is('auto_checked_at', null)
     .order('created_at')
-    .limit(1)
+    .limit(20)
+  const followedReqs = (unchecked ?? []).filter((r) => r.note === FOLLOWED_NOTE).slice(0, 5)
+  const toReview = followedReqs.length ? followedReqs : (unchecked ?? []).slice(0, 1)
   // 검토는 검색용 계정으로 (부계정은 피드 읽기·팔로우만). 검색용 계정 로그인이 없으면 검토만 건너뜀
   let searchCtx = null
   if (toReview?.length) {
@@ -171,6 +175,7 @@ try {
       if (del.error) await db.from('shop_requests').update({ status: 'done', result: msg }).eq('id', req.id) // 못 지우면 완료 표시 (30일 뒤 정리)
       await log(`🏪 ${msg}`, { account: req.username })
       alerts.added.push(r.account.displayName)
+      addedNow.add(req.username)
     } catch (err) {
       if (err instanceof LoginRequiredError) throw err
       // 인터넷 문제면 승인 상태 그대로 두고 다음 실행 때 다시 추가
@@ -203,6 +208,15 @@ try {
       (targets.length ? ` (${targets.map((u) => byUsername.get(u).displayName).join(', ')})` : ''),
   )
   await checkFollows(feed).catch((e) => log(`✗ 팔로우 확인 실패: ${shortError(e)}`, { level: 'error' }))
+  // 새로 팔로우한 계정은 글을 안 올려도 바로 넣음 (팔로잉 목록 요청 1번)
+  try {
+    const followingNow = await fetchRecentFollowing(context)
+    const registered = new Set(config.accounts.map((a) => a.username))
+    await queueFollowed(followingNow.filter((u) => !registered.has(u)))
+  } catch (err) {
+    if (err instanceof LoginRequiredError) throw err
+    await log(`✗ 팔로잉 목록 확인 실패: ${shortError(err)}`, { level: 'error' })
+  }
 
   // 4) 오래 확인하지 않은 매장 1곳 추가
   const stale = active
@@ -281,26 +295,34 @@ try {
 // 팔로우 확인 (피드만 보고 판단, 메인 계정으로 따로 탐색하지 않음)
 // 1) 피드에 사이트에 없는 계정 글 → 관리자가 직접 팔로우한 매장 → 매장 신청(FOLLOWED_NOTE)으로 넣어 자동 추가
 // 2) 사이트 매장 글이 피드가 덮은 시간 안에 올라왔는데 피드에 없음 → 팔로우 안 된 것 같음 (notify.mjs 가 2번 연속이면 알림)
+// 팔로우 중인데 사이트에 없는 계정 → 매장 신청(FOLLOWED_NOTE)으로 넣음 → 다음 실행들에서 검토(없는 계정·비공개만 거름) 후 추가
+// 피드에서 발견한 계정, 하루 한 번 읽는 팔로잉 목록에서 발견한 계정 둘 다 여기로
+async function queueFollowed(usernames) {
+  const list = [...new Set(usernames)].filter((u) => /^[a-z0-9._]{1,30}$/.test(u) && !addedNow.has(u))
+  if (!list.length) return
+  const { data: reqs, error: re } = await db.from('shop_requests').select('id, username, status, note').in('username', list)
+  if (re) throw new Error(re.message)
+  for (const u of list) {
+    const mine = (reqs ?? []).filter((r) => r.username === u)
+    // 이미 넣어 뒀거나, 승인돼서 추가를 기다리는 중
+    if (mine.some((r) => r.status === 'approved' || (r.status === 'pending' && r.note === FOLLOWED_NOTE))) continue
+    const open = mine.filter((r) => r.status === 'pending' || r.status === 'failed')
+    if (open.length) {
+      // 네이버로 찾아 둔 신청이 이미 있으면 "팔로우한 계정"으로 바꾸고 다시 검토
+      await db.from('shop_requests').update({ note: FOLLOWED_NOTE, status: 'pending', auto_checked_at: null }).in('id', open.map((r) => r.id))
+    } else {
+      const ins = await db.from('shop_requests').insert({ username: u, note: FOLLOWED_NOTE })
+      if (ins.error) throw new Error(ins.error.message)
+    }
+    await log(`👀 팔로우 중인데 사이트에 없던 계정 @${u} → 매장 신청에 넣음 (자동 추가)`, { account: u })
+    alerts.discovered.push(u)
+  }
+}
+
 async function checkFollows(feed) {
   const owners = [...new Set(feed.map((p) => p.owner).filter(Boolean))]
   const registered = new Set(config.accounts.map((a) => a.username)) // 숨긴 매장 포함
-  const unknown = owners.filter((u) => !registered.has(u) && /^[a-z0-9._]{1,30}$/.test(u))
-  if (unknown.length) {
-    const { data: reqs } = await db.from('shop_requests').select('id, username, status, note').in('username', unknown)
-    for (const u of unknown) {
-      const open = (reqs ?? []).filter((r) => r.username === u && r.status !== 'rejected')
-      if (open.some((r) => r.note === FOLLOWED_NOTE)) continue // 이미 넣어 둠
-      if (open.length) {
-        // 네이버로 찾아 둔 신청이 이미 있으면 "팔로우한 계정"으로 바꾸고 다시 검토
-        await db.from('shop_requests').update({ note: FOLLOWED_NOTE, status: 'pending', auto_checked_at: null }).in('id', open.map((r) => r.id))
-      } else {
-        const ins = await db.from('shop_requests').insert({ username: u, note: FOLLOWED_NOTE })
-        if (ins.error) throw new Error(ins.error.message)
-      }
-      await log(`👀 팔로우 중인데 사이트에 없던 계정 @${u} → 매장 신청에 넣음 (자동 추가)`, { account: u })
-      alerts.discovered.push(u)
-    }
-  }
+  await queueFollowed(owners.filter((u) => !registered.has(u)))
 
   // 2) 피드가 덮은 시간 (가장 오래된 글 ~ 가장 새 글)
   const times = feed.map((p) => p.postedAt).sort()

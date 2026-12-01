@@ -32,7 +32,7 @@ export async function fetchFollowing(context) {
           let max = ''
           let pages = 0
           do {
-            const res = await fetch(`/api/v1/friendships/${uid}/following/?count=100${max ? `&max_id=${max}` : ''}`, {
+            const res = await fetch(`/api/v1/friendships/${uid}/following/?count=100&order=date_followed_latest${max ? `&max_id=${max}` : ''}`, {
               headers: { 'X-IG-App-ID': APP_ID },
               credentials: 'include',
             })
@@ -55,6 +55,33 @@ export async function fetchFollowing(context) {
       await sleep(3000)
     }
     return all
+  } finally {
+    await page.close()
+  }
+}
+
+// 최근에 팔로우한 계정 (order=date_followed_latest: 최근 팔로우한 순) → 실행마다 요청 1번
+export async function fetchRecentFollowing(context, count = 30) {
+  const page = await context.newPage()
+  try {
+    await page.goto('https://www.instagram.com/', { waitUntil: 'domcontentloaded' })
+    if (page.url().includes('/accounts/login')) throw new LoginRequiredError()
+    let uid = null
+    for (let i = 0; i < 10 && !uid; i++) {
+      await page.waitForTimeout(2000)
+      uid = (await context.cookies('https://www.instagram.com')).find((c) => c.name === 'ds_user_id')?.value
+    }
+    if (!uid) throw new LoginRequiredError()
+    const r = await page.evaluate(
+      async ({ uid, APP_ID, count }) => {
+        const res = await fetch(`/api/v1/friendships/${uid}/following/?count=${count}&order=date_followed_latest`, { headers: { 'X-IG-App-ID': APP_ID }, credentials: 'include' })
+        if (!res.ok) return { error: res.status }
+        return { out: ((await res.json()).users ?? []).map((u) => u.username) }
+      },
+      { uid, APP_ID, count },
+    )
+    if (r.error) throw new Error(`팔로잉 목록을 읽지 못함 (HTTP ${r.error})`)
+    return r.out
   } finally {
     await page.close()
   }
