@@ -3,7 +3,8 @@
 // 자동 거절: 없는 계정, 비공개, 이미 등록됨, 굿즈 관련 글·소개글이 전혀 없음, 6개월 넘게 글 없음
 // 자동 승인: 굿즈 관련 글이 충분 + 최근 30일 안에 글 + 네이버 플레이스에서 매장 확인 (하루 최대 AUTO_ADD_PER_DAY 곳)
 // 나머지: 대기로 두고 관리자 확인 (확인한 내용은 auto_note 에 남김)
-// 관리자가 팔로우한 계정(FOLLOWED_NOTE): 없는 계정·비공개만 아니면 바로 승인
+// 관리자가 팔로우한 계정(FOLLOWED_NOTE): 자동 거절 규칙은 똑같이 거치고, 통과하면 바로 승인 (굿즈 글 수·30일·네이버·하루 한도는 안 봄)
+// 관리자가 승인한 신청: 추가하기 전에 자동 거절 규칙(basicCheck)을 한 번 더 확인 (watch.mjs)
 //
 // 팔로우는 하지 않고 보기만 함. 승인되면 watch.mjs 의 "승인된 매장 추가" 단계가 팔로우·첫 수집을 함.
 import { db } from './db.mjs'
@@ -14,7 +15,7 @@ import { detectFixedHashtags } from './add-shop.mjs'
 
 export const AUTO_ADD_PER_DAY = 3
 // 관리자가 메인 계정으로 직접 팔로우한 계정 (watch.mjs 가 팔로잉 피드에서 찾아 넣음)
-// → 관리자가 고른 매장이므로 없는 계정·비공개만 아니면 승인 (굿즈 글 수·네이버·하루 한도 안 봄)
+// → 자동 거절 규칙만 통과하면 승인 (굿즈 글 수·네이버·하루 한도 안 봄)
 export const FOLLOWED_NOTE = '관리자가 팔로우한 계정 (팔로잉 피드에서 발견)'
 const RECENT_DAYS = 30
 const DEAD_DAYS = 180
@@ -143,18 +144,15 @@ async function findShopOnNaver(naver, username, names, region, mapUrl) {
   return nameMatch
 }
 
-// 반환: { decision: 'approve' | 'reject' | 'manual', note, displayName, region, naverPlaceId }
-// knownBranches: 이미 등록된 지점 [{ address, region }] (지역 이름 맞추기용)
-export async function reviewRequest(ig, naver, req, { registered, canAutoAdd, knownBranches = [] }) {
-  const out = (decision, note, extra = {}) => ({ decision, note, ...extra })
-  if (registered.has(req.username)) return out('reject', '이미 등록된 매장')
-
-  // 1) 인스타
+// 기본 규칙: 모든 신청에 똑같이 (일반 신청 · 관리자가 팔로우한 계정 · 관리자가 승인한 신청, 2026-12-02 사용자 결정)
+// 반환: { decision: 'reject' | 'manual' | 'ok', note, ... }  (ok 면 아래 검토에 쓸 값도 함께)
+export async function basicCheck(ig, req, registered) {
+  if (registered.has(req.username)) return { decision: 'reject', note: '이미 등록된 매장' }
   const acc = await inspectAccount(ig, req.username)
-  if (acc.status === 'missing') return out('reject', '없는 인스타 계정')
-  if (acc.status === 'private') return out('reject', '비공개 계정 (글을 볼 수 없음)')
+  if (acc.status === 'missing') return { decision: 'reject', note: '없는 인스타 계정' }
+  if (acc.status === 'private') return { decision: 'reject', note: '비공개 계정 (글을 볼 수 없음)' }
   // 글이 늦게 떠서 못 읽었을 수도 있으므로 거절하지 않고 관리자 확인
-  if (acc.status === 'empty') return out('manual', '확인 필요 (인스타 게시물을 읽지 못함)')
+  if (acc.status === 'empty') return { decision: 'manual', note: '확인 필요 (인스타 게시물을 읽지 못함)' }
 
   const account = { username: req.username, displayName: acc.fullName ?? req.username, accountType: '굿즈샵', fixedHashtags: detectFixedHashtags(acc.posts), branches: [] }
   const classified = classifyPosts(account, acc.posts, [])
@@ -164,9 +162,20 @@ export async function reviewRequest(ig, naver, req, { registered, canAutoAdd, kn
   const days = daysAgo(latest.postedAt)
   const igNote = `굿즈 관련 글 ${goodsPosts}/${acc.posts.length}${bioHit ? ' · 소개글 굿즈 언급' : ''} · 최근 글 ${days}일 전`
 
-  const followed = req.note === FOLLOWED_NOTE
-  if (!followed && goodsPosts === 0 && !bioHit) return out('reject', `굿즈 관련 글·소개글 없음 (${igNote})`)
-  if (!followed && days > DEAD_DAYS) return out('reject', `6개월 넘게 글 없음 (${igNote})`)
+  if (goodsPosts === 0 && !bioHit) return { decision: 'reject', note: `굿즈 관련 글·소개글 없음 (${igNote})` }
+  if (days > DEAD_DAYS) return { decision: 'reject', note: `6개월 넘게 글 없음 (${igNote})` }
+  return { decision: 'ok', note: igNote, acc, goodsPosts, bioHit, days, igNote }
+}
+
+// 반환: { decision: 'approve' | 'reject' | 'manual', note, displayName, region, naverPlaceId }
+// knownBranches: 이미 등록된 지점 [{ address, region }] (지역 이름 맞추기용)
+export async function reviewRequest(ig, naver, req, { registered, canAutoAdd, knownBranches = [] }) {
+  const out = (decision, note, extra = {}) => ({ decision, note, ...extra })
+
+  // 1) 인스타 (기본 규칙)
+  const b = await basicCheck(ig, req, registered)
+  if (b.decision !== 'ok') return out(b.decision, b.note)
+  const { acc, goodsPosts, bioHit, days, igNote } = b
 
   // 2) 네이버 플레이스
   const names = [...new Set([req.display_name, cleanName(acc.fullName)].filter(Boolean))]

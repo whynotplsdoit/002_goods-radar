@@ -52,12 +52,20 @@ export function pickErrorAlerts(errors, state, now = Date.now()) {
 const FEED_MISS_ALERT = 2
 
 export async function notifyAdmin(
-  { loginRequired = false, searchLoginRequired = false, errors = [], discovered = [], feedSeen = [], feedMissed = [], unfollowed = [] } = {},
+  { loginRequired = false, searchLoginRequired = false, errors = [], discovered = [], feedSeen = [], feedMissed = [], unfollowed = [], autoRejected = [] } = {},
   log = console.log,
 ) {
   if (!alertConfigured()) return
   const state = await loadState()
   try {
+    // 관리자가 승인했거나 직접 팔로우한 계정인데 자동 거절 규칙에 걸림 → 바로 알림 (일반 신청 거절은 아침 요약만)
+    // autoRejected: [{ username, why: '관리자 승인' | '직접 팔로우', note }]
+    if (autoRejected.length) {
+      await sendAlert(
+        `🚫 승인·팔로우한 계정 ${autoRejected.length}곳이 규칙에 맞지 않아 거절됐습니다.\n${autoRejected.map((r) => `@${r.username} (${r.why}): ${r.note}`).join('\n')}`,
+        ADMIN_URL + '?tab=requests',
+      )
+    }
     // 언팔해서 매장 목록에서 삭제한 매장
     if (unfollowed.length) {
       await sendAlert(`🗑 언팔한 매장 ${unfollowed.length}곳을 매장 목록에서 삭제했습니다.\n${unfollowed.join(', ')}`, ADMIN_URL + '?tab=shops')

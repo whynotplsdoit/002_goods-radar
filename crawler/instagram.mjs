@@ -55,6 +55,10 @@ function toPost(node) {
   }
 }
 
+// 프로필의 팔로우 버튼. 버튼 이름 뒤에 아이콘 이름이 붙기도 해서("팔로잉 …") 앞부분으로 찾음 (2026-12-02 확인)
+const followingButton = (page) => page.getByRole('button', { name: /^(팔로잉|요청됨)/ }).first()
+const followButton = (page) => page.getByRole('button', { name: /^(팔로우|맞팔로우 하기)(?!\s*취소)/ }).first()
+
 // 매장 계정을 확인하고 부계정으로 팔로우합니다. (매장 추가 승인할 때 사용)
 // 반환: { fullName, followed: 'new' | 'already' | 'failed' }
 export async function followAccount(context, username) {
@@ -72,13 +76,35 @@ export async function followAccount(context, username) {
       throw new Error('비공개 계정이라 수집할 수 없습니다. 거절해 주세요.')
     }
 
-    if (await page.getByRole('button', { name: /^(팔로잉|요청됨)$/ }).count()) return { fullName, followed: 'already' }
-    const follow = page.getByRole('button', { name: /^(팔로우|맞팔로우 하기)$/ }).first()
+    if (await followingButton(page).count()) return { fullName, followed: 'already' }
+    const follow = followButton(page)
     if (!(await follow.count())) return { fullName, followed: 'failed' }
     await follow.click()
     await page.waitForTimeout(3000)
-    const ok = await page.getByRole('button', { name: /^(팔로잉|요청됨)$/ }).count()
+    const ok = await followingButton(page).count()
     return { fullName, followed: ok ? 'new' : 'failed' }
+  } finally {
+    await page.close()
+  }
+}
+
+// 팔로우 취소 (매장 추가가 실패했을 때, 크롤러가 방금 한 팔로우를 되돌림)
+// 반환: 'unfollowed' | 'not-following' | 'failed'
+export async function unfollowAccount(context, username) {
+  const page = await context.newPage()
+  try {
+    await page.goto(`https://www.instagram.com/${username}/`, { waitUntil: 'domcontentloaded' })
+    await page.waitForTimeout(5000)
+    if (page.url().includes('/accounts/login')) throw new LoginRequiredError()
+    const following = followingButton(page)
+    if (!(await following.count())) return 'not-following'
+    await following.click() // 메뉴: 친한 친구… / 제한 / 팔로우 취소
+    await page.waitForTimeout(2000)
+    const cancel = page.getByRole('dialog').getByText(/^(팔로우 취소|요청 취소)$/).first()
+    if (!(await cancel.count())) return 'failed'
+    await cancel.click()
+    await page.waitForTimeout(3000)
+    return (await followingButton(page).count()) ? 'failed' : 'unfollowed'
   } finally {
     await page.close()
   }

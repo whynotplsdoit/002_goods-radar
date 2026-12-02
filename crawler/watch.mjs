@@ -15,7 +15,7 @@ import { loadConfig, savePosts, saveProfile, markCrawled } from './store.mjs'
 import { syncNaver } from './naver-sync.mjs'
 import { notifyAdmin } from './notify.mjs'
 import { addShop } from './add-shop.mjs'
-import { reviewRequest, autoAddedToday, AUTO_ADD_PER_DAY, FOLLOWED_NOTE } from './review-request.mjs'
+import { reviewRequest, basicCheck, autoAddedToday, AUTO_ADD_PER_DAY, FOLLOWED_NOTE } from './review-request.mjs'
 import { openNaverBrowser } from './naver.mjs'
 import { log } from './log.mjs'
 import { NETWORK_ERR, retryNetwork, shortError } from './retry.mjs'
@@ -31,6 +31,29 @@ const UNFOLLOW_STATE = path.join(path.dirname(PROFILE_DIR), 'unfollow-state.json
 const UNFOLLOW_MIN_LIST = 50 // 팔로잉 목록이 이보다 적으면 잘못 읽은 것으로 봄
 const UNFOLLOW_MAX_DELETE = 5 // 한 번에 이보다 많이 지워야 하면 지우지 않고 알림
 const todayKST = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' })
+
+// 거절한 계정 기억: 팔로우 중이어도 매장 신청에 다시 넣지 않음
+//   - 관리자가 거절 (관리자 화면·슬랙 = result 가 "거절:"로 시작)
+//   - 팔로우한 계정 신청이 자동 거절 (안 그러면 팔로우 중이라 실행마다 다시 들어와 거절되기를 반복)
+// 크롤러가 넣은 신청은 거절되면 바로 지워지므로 이 파일에 따로 기억. 다시 넣고 싶으면 이 파일에서 이름을 지우면 됨
+const REJECTED_STATE = path.join(path.dirname(PROFILE_DIR), 'rejected-followed.json')
+const readRejected = () => {
+  try {
+    return new Set(JSON.parse(fs.readFileSync(REJECTED_STATE, 'utf8')))
+  } catch {
+    return new Set()
+  }
+}
+const rejectedByAdmin = readRejected()
+const blocksRequeue = (r) => r.status === 'rejected' && (String(r.result ?? '').startsWith('거절:') || r.note === FOLLOWED_NOTE)
+// 관리자가 승인했는데 아직 자동 거절 규칙으로 다시 확인하지 않은 신청
+// (자동 승인은 확인한 시각 = 승인 시각, 관리자 승인은 승인 시각이 더 늦음)
+const needsRecheck = (r) => r.status === 'approved' && !(r.auto_checked_at && new Date(r.auto_checked_at) >= new Date(r.reviewed_at ?? 0))
+function rememberRejected(usernames) {
+  const before = rejectedByAdmin.size
+  for (const u of usernames) rejectedByAdmin.add(u)
+  if (rejectedByAdmin.size !== before) fs.writeFileSync(REJECTED_STATE, JSON.stringify([...rejectedByAdmin].sort(), null, 1), 'utf8')
+}
 
 // 지난번 피드 확인 시각: 이번엔 그 시각(10분 여유)까지 피드를 내려 실행 사이 글을 빠짐없이 봄
 const FEED_STATE = path.join(path.dirname(PROFILE_DIR), 'feed-state.json')
@@ -56,6 +79,9 @@ const koreaHour = () => Number(new Date().toLocaleString('en-US', { timeZone: 'A
 
 // 0) 오래된 글 삭제: DB만 정리하고 인스타에 접속하지 않으므로 시간과 상관없이 매번 (규칙은 cleanup.mjs)
 try {
+  // 기록 정리가 거절된 신청을 지우기 전에, 관리자가 거절한 계정을 기억해 둠
+  const { data: rej } = await db.from('shop_requests').select('username, status, result, note').eq('status', 'rejected')
+  rememberRejected((rej ?? []).filter(blocksRequeue).map((r) => r.username))
   const removed = await deleteExpiredPosts()
   if (removed.length) await log(`🗑 오래된 글 ${removed.length}개 삭제 (${summarize(removed)})`)
   const rec = await cleanupRecords()
@@ -87,7 +113,7 @@ const known = new Set([...recent.map((r) => r.code), ...(await loadDeletedCodes(
 const context = await openBrowser()
 let failed = 0
 const addedNow = new Set() // 이번 실행에서 추가한 매장 (config 를 실행 처음에 읽어서 아직 목록에 없음)
-const alerts = { loginRequired: false, errors: [], added: [], discovered: [], feedSeen: [], feedMissed: [], unfollowed: [] } // 알림용
+const alerts = { loginRequired: false, errors: [], added: [], discovered: [], feedSeen: [], feedMissed: [], unfollowed: [], autoRejected: [] } // 알림용
 try {
   // 0) 새 매장 신청 자동 검토 (한 번에 1건, 표에 자동 검토 칸이 없으면 건너뜀)
   // 관리자가 팔로우한 계정은 바로 넣도록 한 번에 5건까지, 그 밖의 신청은 1건
@@ -100,9 +126,12 @@ try {
     .limit(20)
   const followedReqs = (unchecked ?? []).filter((r) => r.note === FOLLOWED_NOTE).slice(0, 5)
   const toReview = followedReqs.length ? followedReqs : (unchecked ?? []).slice(0, 1)
+  // 관리자가 승인한 신청 중 아직 다시 확인하지 않은 것 (한 번에 5건)
+  const { data: approvedNow } = await db.from('shop_requests').select('*').eq('status', 'approved').order('created_at')
+  const toRecheck = (approvedNow ?? []).filter(needsRecheck).slice(0, 5)
   // 검토는 검색용 계정으로 (부계정은 피드 읽기·팔로우만). 검색용 계정 로그인이 없으면 검토만 건너뜀
   let searchCtx = null
-  if (toReview?.length) {
+  if (toReview?.length || toRecheck.length) {
     try {
       searchCtx = await openBrowser({ search: true })
       const cookies = await searchCtx.cookies('https://www.instagram.com')
@@ -138,6 +167,8 @@ try {
             : { ...base, naver_place_id: r.naverPlaceId, account_type: req.account_type ?? r.accountType, display_name: r.displayName ?? req.display_name, region: r.region ?? req.region }
       const u = await db.from('shop_requests').update(row).eq('id', req.id)
       if (u.error) throw new Error(u.error.message)
+      // 직접 팔로우한 계정이 거절되면 바로 슬랙 알림 (일반 신청 거절은 아침 요약만)
+      if (r.decision === 'reject' && req.note === FOLLOWED_NOTE) alerts.autoRejected.push({ username: req.username, why: '직접 팔로우', note: r.note })
       const label = { approve: '자동 승인', reject: '자동 거절', manual: '관리자 확인 필요' }[r.decision]
       await log(`🔎 매장 신청 @${req.username} ${label}: ${r.note}`, { account: req.username })
     } catch (err) {
@@ -155,11 +186,45 @@ try {
     }
     await pause()
   }
+
+  // 0-2) 관리자가 승인한 신청도 추가 전에 자동 거절 규칙을 한 번 더 확인 (2026-12-02 사용자 결정)
+  // 규칙에 걸리면 거절(사유 적음), 게시물을 못 읽는 등 애매하면 대기로 되돌림, 통과하면 그대로 추가
+  for (const req of searchCtx ? toRecheck : []) {
+    const stamp = new Date().toISOString()
+    try {
+      const registered = new Set(config.accounts.map((a) => a.username))
+      const b = await retryNetwork(`승인한 매장 확인 @${req.username}`, () => basicCheck(searchCtx, req, registered))
+      const base = { auto_checked_at: stamp, auto_note: `${b.note} · 관리자 승인 후 확인`.slice(0, 500) }
+      const row =
+        b.decision === 'reject'
+          ? { ...base, status: 'rejected', reviewed_at: stamp, result: `자동 거절: ${b.note} (관리자 승인 후 확인)`.slice(0, 500) }
+          : b.decision === 'manual'
+            ? { ...base, status: 'pending', result: null }
+            : base
+      const u = await db.from('shop_requests').update(row).eq('id', req.id)
+      if (u.error) throw new Error(u.error.message)
+      if (b.decision === 'reject') alerts.autoRejected.push({ username: req.username, why: '관리자 승인', note: b.note })
+      const label = { reject: '자동 거절', manual: '대기로 되돌림', ok: '확인 통과' }[b.decision]
+      await log(`🔎 승인한 매장 신청 @${req.username} ${label}: ${b.note}`, { account: req.username })
+    } catch (err) {
+      if (err instanceof LoginRequiredError) {
+        alerts.searchLoginRequired = true
+        await log(`⚠ 검색용 계정 로그인 풀림 → 승인한 매장 확인 멈춤 (npm run login:search)`, { level: 'warn' })
+        break
+      }
+      // 인터넷 문제면 다음 실행 때 다시. 그 밖의 오류는 대기로 되돌려 관리자가 다시 보게 함
+      if (!NETWORK_ERR.test(String(err?.message))) {
+        await db.from('shop_requests').update({ status: 'pending', auto_checked_at: stamp, auto_note: `승인 후 확인 실패: ${shortError(err)}`.slice(0, 500) }).eq('id', req.id)
+      }
+      await log(`✗ 승인한 매장 확인 실패 @${req.username}: ${shortError(err)}`, { level: 'error', account: req.username })
+    }
+    await pause()
+  }
   await searchCtx?.close().catch(() => {})
 
-  // 1) 승인된 매장 추가 (관리자 승인 + 자동 승인)
+  // 1) 승인된 매장 추가 (관리자 승인 + 자동 승인). 관리자 승인은 0-2 확인을 통과한 것만
   const { data: approved } = await db.from('shop_requests').select('*').eq('status', 'approved').order('created_at')
-  for (const req of approved ?? []) {
+  for (const req of (approved ?? []).filter((r) => !needsRecheck(r))) {
     try {
       if (config.accounts.some((a) => a.username === req.username)) throw new Error('이미 등록된 매장입니다.')
       const r = await retryNetwork(`매장 추가 @${req.username}`, () =>
@@ -298,12 +363,17 @@ try {
 // 팔로우 중인데 사이트에 없는 계정 → 매장 신청(FOLLOWED_NOTE)으로 넣음 → 다음 실행들에서 검토(없는 계정·비공개만 거름) 후 추가
 // 피드에서 발견한 계정, 하루 한 번 읽는 팔로잉 목록에서 발견한 계정 둘 다 여기로
 async function queueFollowed(usernames) {
-  const list = [...new Set(usernames)].filter((u) => /^[a-z0-9._]{1,30}$/.test(u) && !addedNow.has(u))
+  const list = [...new Set(usernames)].filter((u) => /^[a-z0-9._]{1,30}$/.test(u) && !addedNow.has(u) && !rejectedByAdmin.has(u))
   if (!list.length) return
-  const { data: reqs, error: re } = await db.from('shop_requests').select('id, username, status, note').in('username', list)
+  const { data: reqs, error: re } = await db.from('shop_requests').select('id, username, status, note, result').in('username', list)
   if (re) throw new Error(re.message)
   for (const u of list) {
     const mine = (reqs ?? []).filter((r) => r.username === u)
+    // 관리자가 거절한 계정 → 팔로우 중이어도 다시 넣지 않음
+    if (mine.some(blocksRequeue)) {
+      rememberRejected([u])
+      continue
+    }
     // 이미 넣어 뒀거나, 승인돼서 추가를 기다리는 중
     if (mine.some((r) => r.status === 'approved' || (r.status === 'pending' && r.note === FOLLOWED_NOTE))) continue
     const open = mine.filter((r) => r.status === 'pending' || r.status === 'failed')

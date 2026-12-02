@@ -1,6 +1,6 @@
 // 매장 추가: 계정 확인 → 부계정 팔로우 → 첫 수집 → DB에 매장 추가
 // 관리자 화면에서 승인된 신청(watch.mjs)과 명령(shops.mjs)에서 함께 씁니다.
-import { fetchAccount, followAccount } from './instagram.mjs'
+import { fetchAccount, followAccount, unfollowAccount, LoginRequiredError } from './instagram.mjs'
 import { addAccount, savePosts, saveProfile, markCrawled } from './store.mjs'
 import { db } from './db.mjs'
 
@@ -21,7 +21,18 @@ export function detectFixedHashtags(posts) {
 // follow: false 면 팔로우하지 않고 첫 수집만 (관리자가 휴대폰으로 직접 팔로우할 때. 팔로우 전에는 새 글이 안 들어옴)
 export async function addShop(context, { username, displayName, region, accountType, intervalHours, naverPlaceId, follow = true }, works) {
   const { fullName: followName, followed } = follow ? await followAccount(context, username) : { fullName: null, followed: 'skipped' }
-  const posts = await fetchAccount(context, username)
+  let posts
+  try {
+    posts = await fetchAccount(context, username)
+  } catch (err) {
+    // 글을 못 읽어 추가 실패 → 방금 한 팔로우를 되돌림
+    // (팔로우가 남으면 "관리자가 팔로우한 매장"으로 보고 매장 신청에 계속 다시 넣음)
+    if (followed === 'new' && !(err instanceof LoginRequiredError)) {
+      const u = await unfollowAccount(context, username).catch(() => 'failed')
+      err.message += u === 'unfollowed' ? ' (팔로우 취소함)' : ' (⚠ 팔로우 취소 실패: 메인 계정에서 직접 언팔 필요)'
+    }
+    throw err
+  }
   const fullName = followName ?? posts.profile?.fullName ?? null
   const account = {
     username,
