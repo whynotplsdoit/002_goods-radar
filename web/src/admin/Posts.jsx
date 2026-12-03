@@ -2,6 +2,7 @@
 // 관리자가 저장한 글은 "분류 완료" 표시가 붙고 크롤러가 자동 분류로 덮어쓰지 않습니다.
 import { useCallback, useEffect, useState } from 'react'
 import { imageUrl, supabase, thumbUrl } from '../supabase.js'
+import { useLive } from './useLive.js'
 import { titleOf } from '../format.js'
 import { CATEGORIES, GOODS_TYPES, fmtTime, fromKstDate, fromList, toKstDate, toList } from './util.js'
 import { deletePost } from './deletePost.js'
@@ -18,13 +19,14 @@ export default function Posts() {
   const [limit, setLimit] = useState(PAGE)
   const [openCode, setOpenCode] = useState(null)
 
-  useEffect(() => {
-    supabase
-      .from('accounts')
-      .select('username, display_name')
-      .order('display_name')
-      .then(({ data }) => setShops(data ?? []))
+  const loadShops = useCallback(async () => {
+    const { data } = await supabase.from('accounts').select('username, display_name').order('display_name')
+    setShops(data ?? [])
   }, [])
+  useEffect(() => {
+    loadShops()
+  }, [loadShops])
+  useLive(['accounts'], loadShops)
 
   const load = useCallback(async () => {
     let query = supabase.from('posts').select('*').order('posted_at', { ascending: false }).limit(limit)
@@ -41,6 +43,7 @@ export default function Posts() {
     const t = setTimeout(load, 250) // 검색어 입력 중에는 잠깐 기다림
     return () => clearTimeout(t)
   }, [load])
+  useLive(['posts'], load, 3000)
 
   const nameOf = (u) => shops.find((s) => s.username === u)?.display_name ?? u
 

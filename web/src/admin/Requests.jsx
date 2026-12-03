@@ -1,6 +1,7 @@
 // 매장 신청: 승인(→ PC 크롤러가 15분 안에 팔로우·첫 수집) / 거절
 import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../supabase.js'
+import { useLive } from './useLive.js'
 import { ACCOUNT_TYPES, fmtTime } from './util.js'
 
 const STATUS = {
@@ -30,6 +31,7 @@ export default function Requests({ onChange }) {
   useEffect(() => {
     load()
   }, [load])
+  useLive(['shop_requests', 'accounts'], load)
 
   const update = async (id, patch) => {
     const { error } = await supabase.from('shop_requests').update({ ...patch, reviewed_at: new Date().toISOString() }).eq('id', id)

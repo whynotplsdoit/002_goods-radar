@@ -4,6 +4,7 @@
 // - 삭제: 글과 사진을 완전히 지우고, 다시 수집되지 않게 기록
 import { useCallback, useEffect, useState } from 'react'
 import { imageUrl, supabase, thumbUrl } from '../supabase.js'
+import { useLive } from './useLive.js'
 import { CATEGORIES, fmtTime } from './util.js'
 import { deletePost } from './deletePost.js'
 
@@ -23,6 +24,7 @@ export default function Review({ onChange }) {
   useEffect(() => {
     load()
   }, [load])
+  useLive(['posts', 'accounts'], load)
 
   const done = (code) => {
     setRows((list) => list.filter((x) => x.code !== code))

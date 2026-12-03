@@ -1,6 +1,7 @@
 // 수집 상태: 로그인 풀림 경고, 매장별 마지막 수집, 분류별 글 개수, 최근 수집 기록
 import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../supabase.js'
+import { useLive } from './useLive.js'
 import { CATEGORIES, ago, fmtTime } from './util.js'
 
 const STALE_HOURS = 26 // 정기 확인이 24시간마다라 이보다 오래되면 문제
@@ -26,27 +27,15 @@ export default function Status() {
     setCounts({ total, review, byCat: CATEGORIES.map((c, i) => [c, byCat[i]]) })
   }, [])
 
-  // 처음 한 번 불러오고, 그 뒤로는 크롤러가 기록을 남길 때만 다시 불러옴 (실시간 알림)
-  // 한 번 수집할 때 기록이 여러 줄 생기므로 마지막 기록 뒤 3초 기다렸다가 한 번만
+  // 처음 한 번 불러오고, 그 뒤로는 수집 기록·매장·글이 바뀔 때 다시 불러옴 (실시간 알림, 몰려 오면 3초 모아서 한 번)
   const [, tick] = useState(0)
   useEffect(() => {
     load()
-    let wait = null
-    const channel = supabase
-      .channel('crawl-logs')
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'crawl_logs' }, () => {
-        clearTimeout(wait)
-        wait = setTimeout(load, 3000)
-      })
-      .subscribe()
     // "13분 전" 같은 시간 표시만 1분마다 다시 그림 (DB는 읽지 않음)
     const clock = setInterval(() => tick((n) => n + 1), 60_000)
-    return () => {
-      clearTimeout(wait)
-      clearInterval(clock)
-      supabase.removeChannel(channel)
-    }
+    return () => clearInterval(clock)
   }, [load])
+  useLive(['crawl_logs', 'accounts', 'posts'], load, 3000)
 
   if (!logs) return <p className="a-empty">불러오는 중…</p>
 

@@ -2,6 +2,7 @@
 // 스팸함: 검사 서버가 자동으로 거른 의견 → [복원] 또는 [삭제] (30일 뒤 자동 삭제)
 import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../supabase.js'
+import { useLive } from './useLive.js'
 import { fmtTime } from './util.js'
 
 const KIND_CLS = { 의견: 'info', 오류: 'err', '정보 수정': 'warn' }
@@ -36,6 +37,7 @@ export default function Feedback({ onChange }) {
   useEffect(() => {
     load()
   }, [load])
+  useLive(['feedback'], load)
 
   const keep = async (id) => {
     const { error } = await supabase.from('feedback').update({ status: 'kept', checked_at: new Date().toISOString() }).eq('id', id)

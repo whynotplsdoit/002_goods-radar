@@ -2,6 +2,7 @@
 // 이메일 링크로 로그인 → DB의 관리자 목록에 있는 사람만 사용 가능
 import { useCallback, useEffect, useState } from 'react'
 import { supabase, configured } from '../supabase.js'
+import { useLive } from './useLive.js'
 import Requests from './Requests.jsx'
 import Shops from './Shops.jsx'
 import Status from './Status.jsx'
@@ -161,9 +162,8 @@ function Dashboard({ email }) {
   }, [])
   useEffect(() => {
     count()
-    const t = setInterval(count, 60_000)
-    return () => clearInterval(t)
   }, [count])
+  useLive(['shop_requests', 'posts', 'feedback'], count)
 
   return (
     <Shell

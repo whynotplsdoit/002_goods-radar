@@ -1,6 +1,7 @@
 // 매장 관리: 이름·종류·수집 간격·숨기기·고정 해시태그·지점 수정, 삭제
 import { useCallback, useEffect, useState } from 'react'
 import { supabase, withThumbs } from '../supabase.js'
+import { useLive } from './useLive.js'
 import { ACCOUNT_TYPES, ago, fromList, toList } from './util.js'
 
 // 네이버 지도 링크에서 장소 번호 뽑기 (map.naver.com/p/entry/place/123…, m.place.naver.com/place/123, 숫자만)
@@ -32,6 +33,8 @@ export default function Shops() {
   useEffect(() => {
     load()
   }, [load])
+  // 글은 새로 생기거나 지워질 때만 (매장별 글 수). 크롤러가 글 내용을 고칠 때는 다시 안 불러옴
+  useLive(['accounts', 'branches', 'posts:INSERT', 'posts:DELETE'], load, 3000)
 
   if (!shops) return <p className="a-empty">불러오는 중…</p>
 
