@@ -55,7 +55,23 @@ const FEATURE_LABELS = {
 const DEVICE_LABELS = { mobile: '휴대폰', tablet: '태블릿', pc: 'PC' }
 
 export default function Stats() {
-  const [days, setDays] = useState(7)
+  // 마지막으로 고른 기간을 브라우저에 기억 (새로고침해도 유지, 처음엔 7일)
+  const [days, setDaysState] = useState(() => {
+    try {
+      const saved = Number(localStorage.getItem('stats-days'))
+      return PERIODS.some((p) => p.days === saved) ? saved : 7
+    } catch {
+      return 7
+    }
+  })
+  const setDays = (d) => {
+    setDaysState(d)
+    try {
+      localStorage.setItem('stats-days', String(d))
+    } catch {
+      // 저장 못 해도 화면은 그대로 동작
+    }
+  }
   const [rows, setRows] = useState(null)
   const [error, setError] = useState('')
   const [names, setNames] = useState(new Map())
