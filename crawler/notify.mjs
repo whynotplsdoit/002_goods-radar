@@ -1,5 +1,5 @@
 // 관리자 알림 (카톡·슬랙): 같은 알림이 15분마다 반복되지 않도록 마지막으로 보낸 상태를 기억
-// 상태 파일: %LOCALAPPDATA%\insta-notice\notify-state.json
+// 상태 파일: %LOCALAPPDATA%\goods-radar\notify-state.json
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { PROFILE_DIR } from './profile.mjs'

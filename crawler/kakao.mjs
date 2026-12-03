@@ -1,7 +1,7 @@
 // 카카오톡 "나에게 보내기" 알림
 // - 처음 한 번: npm run kakao:login → 브라우저에서 카카오 로그인·허락 → 토큰 저장
 // - 토큰은 Supabase DB(kakao_tokens 표, 관리자·서버만 접근)에 저장 → PC가 꺼져 있어도 Supabase 감시가 같은 토큰으로 카톡을 보냄
-//   (표가 아직 없으면 예전처럼 %LOCALAPPDATA%\insta-notice\kakao-token.json 사용, 표가 생기면 자동으로 옮김)
+//   (표가 아직 없으면 예전처럼 %LOCALAPPDATA%\goods-radar\kakao-token.json 사용, 표가 생기면 자동으로 옮김)
 // - 접근 토큰은 몇 시간마다 만료되지만 저장된 갱신 토큰으로 자동 연장. 갱신 토큰은 약 2달 유효하고 쓰는 동안 자동 연장됨
 import fs from 'node:fs/promises'
 import path from 'node:path'

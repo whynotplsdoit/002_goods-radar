@@ -1,4 +1,4 @@
-# 로그인 정보는 %LOCALAPPDATA%\insta-notice\profile 에 저장됨 (이 폴더 밖)
+# 로그인 정보는 %LOCALAPPDATA%\goods-radar\profile 에 저장됨 (이 폴더 밖)
 # 혹시 모를 경우를 대비해 비슷한 이름도 제외
 .auth-profile/
 profile/
