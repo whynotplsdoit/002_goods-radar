@@ -1,4 +1,5 @@
-// 쓰레드 토큰 자동 연장 — Vercel 크론이 매일 오전 9시(KST) 호출 (web/vercel.json)
+// 쓰레드 토큰 자동 연장 — 2026-12-07부터 매일 자동 호출(Vercel 크론)은 끔: 쓰레드는 사용자가 직접 올리고, Meta 쪽 API 차단으로 매일 실패 알림만 와서.
+// 다시 API로 올리려면 web/vercel.json 에 "crons": [{ "path": "/api/threads-refresh", "schedule": "0 0 * * *" }] 를 다시 넣으면 됨 (매일 오전 9시 KST)
 // 마지막 연장 뒤 7일이 지났을 때만 연장 (60일짜리 토큰). 누가 주소를 열어도 7일 안 됐으면 아무 일도 안 함.
 // 실패하면 슬랙 #whynot_굿즈레이더 로 알림 (watchdog_send, 22-threads-alert.sql) — 고칠 때까지 매일 다시 옴
 import { createClient } from '@supabase/supabase-js'
