@@ -67,6 +67,18 @@ const readFeedState = () => {
   }
 }
 
+// 이번 실행에서 매장 페이지 수집에 실패한 매장: 다음 실행에서 피드와 상관없이 한 번 더 확인
+// (실패하면 다음 피드에선 이미 지나간 글이라 새 글로 안 잡혀, 하루 1번 정기 확인까지 빠져 있게 됨 — 2026-12-08)
+const RETRY_STATE = path.join(path.dirname(PROFILE_DIR), 'retry-shops.json')
+const RETRY_MAX = 3 // 연속 실패가 이만큼이면 더 다시 보지 않음 (정기 확인에 맡김)
+const readRetry = () => {
+  try {
+    return JSON.parse(fs.readFileSync(RETRY_STATE, 'utf8'))
+  } catch {
+    return {}
+  }
+}
+
 const ACTIVE_HOURS = [9, 24] // 한국 시각
 const SAFETY_HOURS = 24 // 이 시간 넘게 직접 확인하지 않은 매장은 피드와 별개로 확인
 const START_JITTER_MS = 90_000 // 매번 정각에 접속하지 않도록 0~1.5분 무작위 대기
@@ -304,29 +316,50 @@ try {
     .filter((a) => !a.lastCrawledAt || Date.now() - new Date(a.lastCrawledAt).getTime() > SAFETY_HOURS * 3600_000)
     .sort((a, b) => (a.lastCrawledAt ?? '').localeCompare(b.lastCrawledAt ?? ''))[0]
   if (stale) targets.push(stale.username)
+  // 지난 실행에서 실패한 매장 다시 확인
+  const retryPrev = readRetry()
+  const retryNow = {} // 이번에도 실패한 매장 → 다음 실행으로 (실패 횟수)
+  const retried = Object.keys(retryPrev).filter((u) => byUsername.has(u) && !targets.includes(u))
+  targets.push(...retried)
 
   // 3) 매장 페이지에서 정확히 수집
   for (const username of targets) {
     const account = byUsername.get(username)
+    const feedPosts = feed.filter((p) => p.owner === username)
     await pause()
     try {
       const page = await retryNetwork(account.displayName, () => fetchAccount(context, username))
       // 매장 페이지는 최근 12개까지만 보이므로, 피드에서 본 이 매장 글도 함께 저장 (한꺼번에 많이 올려도 빠지지 않게)
       const codes = new Set(page.map((p) => p.code))
-      const fromFeed = feed.filter((p) => p.owner === username && !codes.has(p.code))
+      const fromFeed = feedPosts.filter((p) => !codes.has(p.code))
       const posts = [...page, ...fromFeed]
       const r = await savePosts(account, posts, config.works)
       await saveProfile(username, page.profile).catch(() => {}) // 프로필 저장 실패는 수집을 멈추지 않음
       await markCrawled(username)
-      const why = stale?.username === username ? ' (정기 확인)' : ''
+      const why = stale?.username === username ? ' (정기 확인)' : retried.includes(username) ? ' (지난번 실패 다시 확인)' : ''
       await log(`✓ ${account.displayName}${why}: 새 글 ${r.added}개, 바뀐 글 ${r.updated}개, 사진 ${r.imagesUploaded}장`, { account: username })
     } catch (err) {
       if (err instanceof LoginRequiredError) throw err
       failed++
-      await log(`✗ ${account.displayName}: ${shortError(err)}`, { level: 'error', account: username })
-      alerts.errors.push(`${account.displayName}: ${shortError(err)}`)
+      const tries = (retryPrev[username] ?? 0) + 1
+      if (tries < RETRY_MAX) retryNow[username] = tries
+      // 매장 페이지는 못 읽었어도, 피드에서 본 이 매장 새 글은 저장 (빠지지 않게)
+      let saved = ''
+      const unseen = feedPosts.filter((p) => !known.has(p.code))
+      if (unseen.length) {
+        try {
+          const r = await savePosts(account, unseen, config.works)
+          saved = ` → 피드에서 본 새 글 ${r.added}개는 저장`
+        } catch (e) {
+          saved = ` → 피드 글 저장도 실패 (${shortError(e)})`
+        }
+      }
+      const next = tries < RETRY_MAX ? ', 다음 실행에서 다시 확인' : ''
+      await log(`✗ ${account.displayName}: ${shortError(err)}${saved}${next}`, { level: 'error', account: username })
+      alerts.errors.push(`${account.displayName}: ${shortError(err)}${saved}${next}`)
     }
   }
+  fs.writeFileSync(RETRY_STATE, JSON.stringify(retryNow), 'utf8')
 
   // 5) 언팔한 매장 정리 (하루 한 번)
   let unfollowState = {}
