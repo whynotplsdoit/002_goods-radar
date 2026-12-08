@@ -24,6 +24,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { PROFILE_DIR } from './profile.mjs'
 import { fetchFollowing, fetchRecentFollowing, deleteShop } from './following.mjs'
+import { startGuard } from './run-guard.mjs'
 
 // 언팔한 매장 정리: 하루 한 번 메인 계정 팔로잉 목록을 읽어, 목록에 없는 매장은 삭제
 // 잘못 읽었을 때 한꺼번에 지우지 않도록: 목록이 너무 적거나 지울 매장이 많으면 지우지 않고 알림만
@@ -74,6 +75,19 @@ const args = process.argv.slice(2)
 const now = args.includes('--now')
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+// 실행 지킴이 (run-guard.mjs): 10분 넘게 진행이 없으면 브라우저를 닫고 종료, 이전 실행이 진행 중이면 겹치지 않게 건너뜀
+let openedContext = null // 멈췄을 때 닫을 브라우저
+const guard = startGuard({
+  stall: async (idle) => {
+    const giveUp = (p) => Promise.race([p, sleep(10_000)]).catch(() => {}) // 정리도 굳을 수 있으므로 10초까지만
+    await giveUp(log(`✗ ${Math.round(idle / 60_000)}분 넘게 진행이 없어 이번 실행을 멈춤 (다음 실행이 이어서 확인)`, { level: 'error' }))
+    await giveUp(openedContext?.close())
+  },
+})
+if (guard.skip) process.exit(0)
+if (guard.note) await log(guard.note, { level: 'warn' })
+
 const pause = () => sleep(20_000 + Math.random() * 40_000) // 페이지 사이 20~60초
 const koreaHour = () => Number(new Date().toLocaleString('en-US', { timeZone: 'Asia/Seoul', hour: 'numeric', hour12: false }))
 
@@ -111,6 +125,7 @@ if (error) throw new Error(error.message)
 const known = new Set([...recent.map((r) => r.code), ...(await loadDeletedCodes())])
 
 const context = await openBrowser()
+openedContext = context
 let failed = 0
 const addedNow = new Set() // 이번 실행에서 추가한 매장 (config 를 실행 처음에 읽어서 아직 목록에 없음)
 const alerts = { loginRequired: false, errors: [], added: [], discovered: [], feedSeen: [], feedMissed: [], unfollowed: [], autoRejected: [] } // 알림용
