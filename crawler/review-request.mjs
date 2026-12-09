@@ -10,7 +10,7 @@
 import { db } from './db.mjs'
 import { inspectAccount } from './instagram.mjs'
 import { findPlaces, fetchPlace, resolvePlaceId } from './naver.mjs'
-import { classifyPosts } from './classify.mjs'
+import { classifyPosts, GOODS_WORDS } from './classify.mjs'
 import { detectFixedHashtags } from './add-shop.mjs'
 
 export const AUTO_ADD_PER_DAY = 3
@@ -21,7 +21,6 @@ const RECENT_DAYS = 30
 const DEAD_DAYS = 180
 const MIN_GOODS_POSTS = 3
 
-const GOODS_WORDS = /쿠지|くじ|가챠|가차|ガチャ|피규어|굿즈|입고|애니|캐릭터|팝업|콜라보|아크릴|키링|포카|포토카드|오타쿠|덕질|원피스|산리오|치이카와|짱구|포켓몬|건담|프라모델/i
 const PLACE_CATEGORY = /캐릭터|완구|장난감|취미|피규어|팬시|문구|만화|애니|게임|팝업|기념품|선물|잡화|굿즈|프라모델|토이/
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))

@@ -70,6 +70,7 @@ if (!command) {
         displayName: option('name') ?? request?.display_name,
         region: option('region') ?? request?.region,
         accountType: option('type') ?? request?.account_type,
+        goodsOnly: request?.goods_only === true,
         intervalHours: option('interval') ? Number(option('interval')) : undefined,
       },
       config.works,

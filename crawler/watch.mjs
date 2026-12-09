@@ -25,6 +25,7 @@ import path from 'node:path'
 import { PROFILE_DIR } from './profile.mjs'
 import { fetchFollowing, fetchRecentFollowing, deleteShop } from './following.mjs'
 import { startGuard } from './run-guard.mjs'
+import { isGoodsCaption } from './classify.mjs'
 
 // 언팔한 매장 정리: 하루 한 번 메인 계정 팔로잉 목록을 읽어, 목록에 없는 매장은 삭제
 // 잘못 읽었을 때 한꺼번에 지우지 않도록: 목록이 너무 적거나 지울 매장이 많으면 지우지 않고 알림만
@@ -257,7 +258,7 @@ try {
       const r = await retryNetwork(`매장 추가 @${req.username}`, () =>
         addShop(
           context,
-          { username: req.username, displayName: req.display_name, region: req.region, accountType: req.account_type, naverPlaceId: req.naver_place_id },
+          { username: req.username, displayName: req.display_name, region: req.region, accountType: req.account_type, naverPlaceId: req.naver_place_id, goodsOnly: req.goods_only === true },
           config.works,
         ),
       )
@@ -293,7 +294,8 @@ try {
   }
   fs.writeFileSync(FEED_STATE, JSON.stringify({ lastAt: feedStartedAt }), 'utf8') // 못 닿았어도 다음번은 여기서부터 (빠진 구간은 위 알림으로)
   // 본문 없는 글(사진·릴스만)도 새 글로 침 → 기타로 게시
-  const fresh = feed.filter((p) => byUsername.has(p.owner) && !known.has(p.code))
+  // '굿즈 글만 받기' 매장의 굿즈 아닌 글은 저장하지 않으니 새 글로도 치지 않음 (괜히 매장을 다시 열지 않게)
+  const fresh = feed.filter((p) => byUsername.has(p.owner) && !known.has(p.code) && (!byUsername.get(p.owner).goodsOnly || isGoodsCaption(p.caption)))
   const targets = [...new Set(fresh.map((p) => p.owner))]
   await log(
     `피드 확인: 글 ${feed.length}개 중 새 글 ${fresh.length}개` +

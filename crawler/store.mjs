@@ -2,7 +2,7 @@
 // 매장 목록의 원본은 DB입니다 (관리자 화면에서 수정). config/*.json 은 처음 한 번 넣을 때만 씁니다.
 import fs from 'node:fs/promises'
 import { db } from './db.mjs'
-import { classifyPosts } from './classify.mjs'
+import { classifyPosts, isGoodsCaption } from './classify.mjs'
 import { loadDeletedCodes } from './cleanup.mjs'
 import { CACHE_SECONDS, POST_WIDTH, PROFILE_WIDTH, THUMB_WIDTH, shrinkImage, thumbPath } from './shrink.mjs'
 
@@ -26,6 +26,7 @@ export async function loadConfig() {
     username: r.username,
     displayName: r.display_name,
     accountType: r.account_type,
+    goodsOnly: r.goods_only === true, // 굿즈 글만 받기 (카페 등 굿즈도 파는 매장)
     fixedHashtags: r.fixed_hashtags ?? [],
     crawlIntervalHours: r.crawl_interval_hours,
     hidden: r.hidden,
@@ -48,6 +49,8 @@ export async function addAccount(account) {
       crawl_interval_hours: account.crawlIntervalHours,
       fixed_hashtags: account.fixedHashtags,
       hidden: false,
+      // 칸이 없는 DB(24번 SQL 실행 전)에서도 매장 추가가 되도록 켤 때만 보냄
+      ...(account.goodsOnly ? { goods_only: true } : {}),
     }),
   )
   check(
@@ -116,7 +119,8 @@ export async function savePosts(account, posts, works) {
   // 본문이 없는 글(사진·릴스만)도 저장 → 분류 규칙에 따라 대부분 '기타'로 게시
   const deleted = await loadDeletedCodes()
   // 분류(반복 문구 찾기)는 최근 글 전체로 하고, 저장은 지운 글을 빼고 함
-  const classified = classifyPosts(account, withCode, works).filter((p) => !deleted.has(p.code))
+  // '굿즈 글만 받기' 매장은 굿즈 관련 단어가 없는 글(카페 메뉴 등)을 저장하지 않음
+  const classified = classifyPosts(account, withCode, works).filter((p) => !deleted.has(p.code) && (!account.goodsOnly || isGoodsCaption(p.caption)))
 
   const { data: existing, error } = await db
     .from('posts')

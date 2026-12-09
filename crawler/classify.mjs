@@ -56,6 +56,11 @@ const hasAny = (text, words) => {
 // 해시태그를 뺀 본문 (#홍대피규어샵 때문에 "피규어"로 잘못 잡히는 것 방지)
 const withoutHashtags = (text) => text.replace(/#[^\s#]+/g, ' ')
 
+// 굿즈 관련 단어 (매장 신청 검토 + '굿즈 글만 받기' 매장의 글 거르기에 같이 씀)
+export const GOODS_WORDS = /쿠지|くじ|가챠|가차|ガチャ|피규어|굿즈|입고|애니|캐릭터|팝업|콜라보|아크릴|키링|포카|포토카드|오타쿠|덕질|원피스|산리오|치이카와|짱구|포켓몬|건담|프라모델/i
+// '굿즈 글만 받기' 매장: 본문(해시태그 빼고)에 굿즈 관련 단어가 있는 글만 굿즈 글로 봄
+export const isGoodsCaption = (caption) => GOODS_WORDS.test(withoutHashtags(caption ?? ''))
+
 // 제목: 한글이 2글자 이상 들어 있는 첫 줄 (". " 이나 이모지만 있는 줄은 건너뜀)
 function titleOf(body) {
   return splitLines(withoutHashtags(body)).find((l) => (l.match(/[가-힣]/g) ?? []).length >= 2) ?? ''
