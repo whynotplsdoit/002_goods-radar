@@ -182,6 +182,27 @@ function collectProfile(value, username, out) {
 
 // 한 매장의 최근 게시물(보통 12개)을 가져옵니다.
 // 반환한 배열에 .profile (프로필 사진·이름·소개글·링크)이 붙어 있습니다. 못 찾으면 null.
+// 글 주소를 열어 지금 글 주인 아이디 읽기 (아이디를 바꿔도 글 주소는 그대로라 바뀐 아이디가 나옴)
+// 반환: 아이디 / 글이 없거나 못 읽으면 null
+export async function postOwner(context, code) {
+  const page = await context.newPage()
+  try {
+    const res = await page.goto(`https://www.instagram.com/p/${code}/`, { waitUntil: 'domcontentloaded' })
+    await page.waitForTimeout(5000)
+    if (page.url().includes('/accounts/login')) throw new LoginRequiredError()
+    if (res?.status() === 404) return null
+    const hrefs = await page.$$eval('a[href]', (as) => as.map((a) => a.getAttribute('href')))
+    const re = new RegExp(`^/([A-Za-z0-9._]{1,30})/(?:p|reel)/${code}/`)
+    for (const h of hrefs) {
+      const m = h?.match(re)
+      if (m) return m[1].toLowerCase()
+    }
+    return null
+  } finally {
+    await page.close()
+  }
+}
+
 export async function fetchAccount(context, username) {
   const r = await readAccountPage(context, username)
   if (r.posts.length === 0) throw new Error('게시물을 찾지 못했습니다.')

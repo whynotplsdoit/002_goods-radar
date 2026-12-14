@@ -10,7 +10,7 @@
 //   npm run watch -- --now   시간 상관없이 바로 실행 (시험용)
 //   --hidden                 브라우저 창 없이 실행 (작업 스케줄러용)
 import { db } from './db.mjs'
-import { openBrowser, fetchAccount, fetchFollowingFeed, LoginRequiredError } from './instagram.mjs'
+import { openBrowser, fetchAccount, fetchFollowingFeed, postOwner, LoginRequiredError } from './instagram.mjs'
 import { loadConfig, savePosts, saveProfile, markCrawled } from './store.mjs'
 import { syncNaver } from './naver-sync.mjs'
 import { notifyAdmin } from './notify.mjs'
@@ -376,14 +376,34 @@ try {
       const following = await fetchFollowing(context)
       const { data: shops, error: se } = await db.from('accounts').select('username, display_name')
       if (se) throw new Error(se.message)
-      const gone = shops.filter((s) => !following.has(s.username))
+      const missing = shops.filter((s) => !following.has(s.username))
       if (following.size < UNFOLLOW_MIN_LIST) {
         throw new Error(`팔로잉 목록이 ${following.size}개만 읽혀서 언팔 매장 정리를 건너뜀`)
-      } else if (gone.length > UNFOLLOW_MAX_DELETE) {
+      } else if (missing.length > UNFOLLOW_MAX_DELETE) {
         throw new Error(
-          `팔로잉 목록에 없는 매장이 ${gone.length}곳이라 지우지 않음 (한 번에 ${UNFOLLOW_MAX_DELETE}곳까지만 자동 삭제): ${gone.map((s) => '@' + s.username).join(', ')}`,
+          `팔로잉 목록에 없는 매장이 ${missing.length}곳이라 지우지 않음 (한 번에 ${UNFOLLOW_MAX_DELETE}곳까지만 자동 삭제): ${missing.map((s) => '@' + s.username).join(', ')}`,
         )
       }
+      // 아이디를 바꾼 매장은 팔로잉 목록에서 옛 아이디가 사라짐 → 최근 글 주인을 확인해서, 바뀐 거면 지우지 않고 알림
+      // (2026-12-14 onefi_gwangju → onefi_chungjang 이 언팔로 보여 지워질 뻔함)
+      const gone = []
+      const renamedNew = new Set()
+      for (const s of missing) {
+        const owner = await renamedTo(context, s.username)
+        if (owner === s.username) {
+          gone.push(s)
+          continue
+        }
+        if (owner) renamedNew.add(owner)
+        const msg = owner
+          ? `아이디 변경으로 보임: ${s.display_name} @${s.username} → @${owner} (매장을 지우지 않음, 아이디 바꾸기 필요)`
+          : `팔로잉 목록에 없는 매장 ${s.display_name} (@${s.username}): 글 주인을 확인하지 못해 이번엔 지우지 않음`
+        await log(`⚠ ${msg}`, { level: 'warn', account: s.username })
+        alerts.errors.push(msg)
+      }
+      // 팔로우 중인데 사이트에 없는 계정 → 매장 신청 (아이디만 바뀐 매장의 새 아이디는 빼고)
+      const registered = new Set(shops.map((s) => s.username))
+      await queueFollowed([...following].filter((u) => !registered.has(u) && !renamedNew.has(u)))
       for (const s of gone) {
         await deleteShop(s.username)
         await log(`🗑 언팔한 매장 삭제: ${s.display_name} (@${s.username})`, { account: s.username })
@@ -412,6 +432,20 @@ try {
 // 2) 사이트 매장 글이 피드가 덮은 시간 안에 올라왔는데 피드에 없음 → 팔로우 안 된 것 같음 (notify.mjs 가 2번 연속이면 알림)
 // 팔로우 중인데 사이트에 없는 계정 → 매장 신청(FOLLOWED_NOTE)으로 넣음 → 다음 실행들에서 검토(없는 계정·비공개만 거름) 후 추가
 // 피드에서 발견한 계정, 하루 한 번 읽는 팔로잉 목록에서 발견한 계정 둘 다 여기로
+// 매장의 최근 글(최대 2개)을 열어 지금 글 주인 아이디를 확인. 반환: 아이디 / 확인 못 하면 null
+async function renamedTo(context, username) {
+  const { data } = await db.from('posts').select('code').eq('account_username', username).order('posted_at', { ascending: false }).limit(2)
+  for (const { code } of data ?? []) {
+    await pause()
+    const owner = await postOwner(context, code).catch((e) => {
+      if (e instanceof LoginRequiredError) throw e
+      return null
+    })
+    if (owner) return owner
+  }
+  return null
+}
+
 async function queueFollowed(usernames) {
   const list = [...new Set(usernames)].filter((u) => /^[a-z0-9._]{1,30}$/.test(u) && !addedNow.has(u) && !rejectedByAdmin.has(u))
   if (!list.length) return
@@ -442,7 +476,8 @@ async function queueFollowed(usernames) {
 async function checkFollows(feed) {
   const owners = [...new Set(feed.map((p) => p.owner).filter(Boolean))]
   const registered = new Set(config.accounts.map((a) => a.username)) // 숨긴 매장 포함
-  await queueFollowed(owners.filter((u) => !registered.has(u)))
+  // 피드 글 주인은 매장 신청에 넣지 않음: 공동 게시물이면 팔로우하지 않은 계정도 피드에 뜸 (2026-12-14 @onefi_geumnam)
+  // 실제 팔로잉 목록(실행마다 최근 30개 + 하루 한 번 전체)에 있는 계정만 넣음
 
   // 2) 피드가 덮은 시간 (가장 오래된 글 ~ 가장 새 글)
   const times = feed.map((p) => p.postedAt).sort()
