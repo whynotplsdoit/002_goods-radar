@@ -2,6 +2,14 @@
 // 로그인된 브라우저 프로필로 계정 페이지를 열고, 페이지가 스스로 받아오는 데이터(JSON) 중에서 게시물을 골라냅니다.
 import { chromium } from 'playwright'
 import { PROFILE_DIR, SEARCH_PROFILE_DIR } from './profile.mjs'
+import { pageState, recordPageFail } from './page-fail.mjs'
+
+// 매장 페이지를 읽었는데 글이 하나도 없음 (대부분 일시적이라 다음 실행에서 풀림)
+export class NoPostsError extends Error {
+  constructor() {
+    super('게시물을 찾지 못했습니다.')
+  }
+}
 
 export class LoginRequiredError extends Error {
   constructor() {
@@ -205,7 +213,7 @@ export async function postOwner(context, code) {
 
 export async function fetchAccount(context, username) {
   const r = await readAccountPage(context, username)
-  if (r.posts.length === 0) throw new Error('게시물을 찾지 못했습니다.')
+  if (r.posts.length === 0) throw new NoPostsError()
   r.posts.profile = r.profile
   return r.posts
 }
@@ -216,11 +224,15 @@ export async function inspectAccount(context, username) {
   return readAccountPage(context, username, { inspect: true })
 }
 
+const MORE_WAIT_MS = 10_000 // 글이 안 보일 때 더 기다리는 시간 (보이면 바로 멈춤)
+
 async function readAccountPage(context, username, { inspect = false } = {}) {
   const page = await context.newPage()
   const found = new Map()
   const profile = { found: null }
+  const badResponses = [] // 인스타가 거절·오류로 답한 요청 (글이 안 보일 때 원인 기록용)
   page.on('response', async (res) => {
+    if (res.status() >= 400 && badResponses.length < 20) badResponses.push(`${res.status()} ${res.url().split('?')[0].slice(0, 120)}`)
     const type = res.headers()['content-type'] ?? ''
     if (!type.includes('json') && !type.includes('javascript')) return
     try {
@@ -252,24 +264,51 @@ async function readAccountPage(context, username, { inspect = false } = {}) {
     }
 
     // 첫 화면 HTML 안에 들어 있는 데이터도 확인
-    const html = await page.content()
-    for (const m of html.matchAll(/<script type="application\/json"[^>]*>([\s\S]*?)<\/script>/g)) {
-      const hasPosts = m[1].includes('taken_at')
-      const hasProfile = !profile.found && m[1].includes('"biography"')
-      if (!hasPosts && !hasProfile) continue
-      try {
-        const json = JSON.parse(m[1])
-        if (hasPosts) collectPosts(json, found)
-        if (hasProfile) collectProfile(json, username, profile)
-      } catch {
-        // 무시
+    const readHtml = async () => {
+      const html = await page.content()
+      for (const m of html.matchAll(/<script type="application\/json"[^>]*>([\s\S]*?)<\/script>/g)) {
+        const hasPosts = m[1].includes('taken_at')
+        const hasProfile = !profile.found && m[1].includes('"biography"')
+        if (!hasPosts && !hasProfile) continue
+        try {
+          const json = JSON.parse(m[1])
+          if (hasPosts) collectPosts(json, found)
+          if (hasProfile) collectProfile(json, username, profile)
+        } catch {
+          // 무시
+        }
       }
     }
+    const ownPosts = () =>
+      [...found.values()]
+        .map(toPost)
+        .filter((p) => !p.owner || p.owner === username)
+        .sort((a, b) => b.postedAt.localeCompare(a.postedAt))
+    await readHtml()
 
-    const posts = [...found.values()]
-      .map(toPost)
-      .filter((p) => !p.owner || p.owner === username)
-      .sort((a, b) => b.postedAt.localeCompare(a.postedAt))
+    // 수집할 때 글이 안 보이면: 더 기다림 → 그래도 없으면 새로고침 한 번. 그때의 화면 상태를 기록 (page-fail.mjs)
+    if (!inspect && ownPosts().length === 0) {
+      const waitMore = async () => {
+        for (let t = 0; t < MORE_WAIT_MS && ownPosts().length === 0; t += 1000) await page.waitForTimeout(1000)
+        if (ownPosts().length === 0) await readHtml()
+        return ownPosts().length > 0
+      }
+      const state = async (status) => ({ status, otherPosts: found.size, hasProfile: !!profile.found, badResponses: badResponses.splice(0), ...(await pageState(page)) })
+      const states = [await state(res?.status() ?? null)]
+      let result = (await waitMore()) ? 'wait' : 'fail'
+      // 요청이 너무 많다고 막힌 상태(429)면 새로고침하지 않음
+      if (result === 'fail' && res?.status() !== 429) {
+        const again = await page.reload({ waitUntil: 'domcontentloaded' })
+        await page.waitForTimeout(6000)
+        if (page.url().includes('/accounts/login')) throw new LoginRequiredError()
+        await readHtml()
+        if (ownPosts().length > 0 || (await waitMore())) result = 'reload'
+        states.push(await state(again?.status() ?? null))
+      }
+      await recordPageFail(page, username, result, states)
+    }
+
+    const posts = ownPosts()
     if (status === 'ok' && posts.length === 0) status = 'empty'
     return { status, fullName: fullName ?? profile.found?.fullName ?? null, profile: profile.found, posts }
   } finally {

@@ -10,7 +10,7 @@
 //   npm run watch -- --now   시간 상관없이 바로 실행 (시험용)
 //   --hidden                 브라우저 창 없이 실행 (작업 스케줄러용)
 import { db } from './db.mjs'
-import { openBrowser, fetchAccount, fetchFollowingFeed, postOwner, LoginRequiredError } from './instagram.mjs'
+import { openBrowser, fetchAccount, fetchFollowingFeed, postOwner, LoginRequiredError, NoPostsError } from './instagram.mjs'
 import { loadConfig, savePosts, saveProfile, markCrawled } from './store.mjs'
 import { syncNaver } from './naver-sync.mjs'
 import { notifyAdmin } from './notify.mjs'
@@ -347,18 +347,23 @@ try {
       if (tries < RETRY_MAX) retryNow[username] = tries
       // 매장 페이지는 못 읽었어도, 피드에서 본 이 매장 새 글은 저장 (빠지지 않게)
       let saved = ''
+      let saveFailed = false
       const unseen = feedPosts.filter((p) => !known.has(p.code))
       if (unseen.length) {
         try {
           const r = await savePosts(account, unseen, config.works)
           saved = ` → 피드에서 본 새 글 ${r.added}개는 저장`
         } catch (e) {
+          saveFailed = true
           saved = ` → 피드 글 저장도 실패 (${shortError(e)})`
         }
       }
       const next = tries < RETRY_MAX ? ', 다음 실행에서 다시 확인' : ''
       await log(`✗ ${account.displayName}: ${shortError(err)}${saved}${next}`, { level: 'error', account: username })
-      alerts.errors.push(`${account.displayName}: ${shortError(err)}${saved}${next}`)
+      // 글을 못 찾은 건 대부분 다음 실행에서 풀리므로 RETRY_MAX 번 연속일 때만 알림 (기록에는 매번 남음)
+      // 그 밖의 오류나 피드 글 저장 실패는 바로 알림
+      if (!(err instanceof NoPostsError) || saveFailed) alerts.errors.push(`${account.displayName}: ${shortError(err)}${saved}${next}`)
+      else if (tries >= RETRY_MAX) alerts.errors.push(`${account.displayName}: ${tries}번 연속 ${shortError(err)}${saved}`)
     }
   }
   fs.writeFileSync(RETRY_STATE, JSON.stringify(retryNow), 'utf8')
