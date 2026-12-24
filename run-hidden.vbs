@@ -4,6 +4,13 @@ Set fso = CreateObject("Scripting.FileSystemObject")
 projectDir = fso.GetParentFolderName(WScript.ScriptFullName)
 If Not fso.FolderExists(projectDir & "\data") Then fso.CreateFolder(projectDir & "\data")
 
+' 지난 실행이 남긴 명령 창이 기록 파일을 잡고 있으면 새 실행이 기록을 못 남기므로 먼저 끕니다.
+' (작업 스케줄러는 한 번에 하나만 실행하므로, 지금 남아 있는 창은 끝난 실행의 것입니다.)
+Set wmi = GetObject("winmgmts:\\.\root\cimv2")
+For Each p In wmi.ExecQuery("SELECT * FROM Win32_Process WHERE Name='cmd.exe'")
+  If InStr(1, p.CommandLine & "", "npm.cmd run watch", 1) > 0 Then p.Terminate
+Next
+
 Set shell = CreateObject("WScript.Shell")
 shell.CurrentDirectory = projectDir
 ' 0 = 창 숨김, True = 끝날 때까지 기다림 (작업 스케줄러가 겹쳐 실행하지 않도록)
